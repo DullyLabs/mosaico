@@ -73,6 +73,14 @@ def rate(remote, seconds=25):
         rates = [int(tenths) for tenths in re.findall(rb"rate fps_x10=(\d+)", board.log.read_bytes()[start:])]
     return statistics.median(rates[:5]) / 10 if rates else 0
 
+@contextlib.contextmanager
+def steering(remote):
+    remote.ask("part touch input down:240,362")
+    time.sleep(.1)
+    remote.ask("part touch input move:290,362")
+    try: yield
+    finally: remote.ask("part touch input up")
+
 def psram(text): return sum(int(size) << 10 for size in re.findall(rb"Adding pool of (\d+)K of PSRAM", text))
 
 
@@ -85,9 +93,22 @@ def main():
         board.check("a refused request is asked again", bool(before))
         after = before and logged(idr)
         gap = int(after[1]) - int(before[1]) if after else None
-        board.check(f"two lost IDRs in a row are soon made up for: {gap} ms", bool(after) and 3000 < gap < 7000)
-        board.check("more than 5 pictures come a second", bool(logged(r"rate fps_x10=(\d{3}|[5-9]\d) ")))
-        before = rate(remote)
+        board.check(f"two lost IDRs in a row are soon made up for: {gap} ms", bool(after) and 2000 < gap < 7000)
+        resting = rate(remote)
+        board.check(f"at rest a picture comes about once a second: {resting}", .5 <= resting <= 1.5)
+        with steering(remote):
+            begun, start = time.time(), len(board.log.read_bytes())
+            while time.time() < begun + 5 and not re.search(idr.encode(), board.log.read_bytes()[start:]): time.sleep(.05)
+            waited, quick = time.time() - begun, rate(remote)
+            board.check(f"steering brings the first picture after {waited:.1f} s, then {quick} a second", waited < 3 and quick > 5)
+        time.sleep(4)
+        failing = len(board.log.read_bytes())
+        pocket.send_signal(signal.SIGUSR2)
+        time.sleep(10)
+        came = [int(at) for at in re.findall(idr.encode(), board.log.read_bytes()[failing:])]
+        gap = max((b - a for a, b in zip(came, came[1:])), default=None)
+        board.check(f"a refused request and an unanswered one at rest stop the picture for a while only: {gap} ms", gap and 4000 < gap < 10000)
+        time.sleep(3)
         remote.tap(240, 143)
         board.check("a tap on the picture is tracked", told(pocket, "track 0.499 0.499 0.186 0.332"))
         time.sleep(1.5)
@@ -96,11 +117,10 @@ def main():
         time.sleep(1.5)
         remote.tap(240, 143)
         told(pocket, "track 0.499")
-        after = rate(remote)
+        time.sleep(1)
         remote.picture("track")
         edge = ((TOP + 99) * board.SIZE + LEFT + int((.7 - .093) * WIDTH) + 1) * 4
         board.check("its box is where the camera sees it", all(abs(a - b) < 40 for a, b in zip(remote.frame[edge:edge + 3], (76, 217, 100))))
-        print(f"pictures a second: {before:.1f}, and {after:.1f} while tracking")
         remote.tap(32, 78)
         board.check("the X stops it", told(pocket, "untrack"))
         remote.tap(414, 446)

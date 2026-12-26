@@ -42,7 +42,9 @@ static struct {
 static uint16_t *published;
 static uint32_t image_generation;
 static const char *TAG="oft_video";
-static unsigned refresh_remaining,refresh_interval=5000,missed_picture,recovery_level;
+static unsigned refresh_remaining,refresh_interval=5000,missed_picture;
+static bool recovering;
+static std::atomic<unsigned> answered{0};
 static int64_t refresh_due,refresh_wait;
 static uint32_t refresh_generation,refresh_request_count;
 static std::atomic<TaskHandle_t> refresh_task{nullptr};
@@ -77,10 +79,10 @@ static bool begin_refresh(unsigned interval_ms)
     refresh_remaining=interval_ms?11:0;refresh_interval=interval_ms?interval_ms:5000;
     portENTER_CRITICAL(&mux);refresh_generation=state.last_idr_generation;portEXIT_CRITICAL(&mux);
     refresh_request_count=u.keyframe_requests;refresh_wait=esp_timer_get_time();
-    missed_picture=0;recovery_level=0;
+    missed_picture=0;recovering=false;
     return true;
 }
-static void stop_refresh(){refresh_remaining=0;refresh_wait=0;recovery_level=0;oft_udp_cancel_keyframe();}
+static void stop_refresh(){refresh_remaining=0;refresh_wait=0;recovering=false;answered=0;oft_udp_cancel_keyframe();}
 extern "C" void oft_video_visible(bool v){if(visible.exchange(v)!=v){left=!v;wake_refresh();}}
 
 static TickType_t video_poll(void)
@@ -107,21 +109,21 @@ static TickType_t video_poll(void)
     if(refresh_wait){
         bool received=refresh_success(u,idr_gen,idr_src,refresh_request_count,refresh_generation);
         if(recover_missing(u,idr_gen,idr_src,lost,refresh_request_count,refresh_generation,gui_refresh,missed_picture,now-refresh_wait)&&oft_udp_keyframe()){
-            reassembly_reset.store(true);missed_picture++;refresh_wait=now;
+            reassembly_reset.store(true);missed_picture++;answered=0;refresh_wait=now;
             refresh_generation=idr_gen;refresh_request_count=u.keyframe_requests;
             if(!dec_res)detail("No new IDR came; asking again");
         }else if(received){
-            missed_picture=0;recovery_level=0;
-            refresh_wait=0;refresh_due=u.keyframe_sent_us+(int64_t)refresh_interval*1000;
+            missed_picture=0;recovering=false;answered++;
+            refresh_wait=0;refresh_due=u.keyframe_sent_us+(int64_t)(oft_udp_moving()?refresh_interval:OFT_VIDEO_REST_INTERVAL_MS)*1000;
         }else if((u.keyframe_failures&&!u.keyframe_pending&&u.keyframe_requests>refresh_request_count)||now-refresh_wait>OFT_VIDEO_MISSING_TIMEOUT_US){
-            unsigned delay=oft_video_backoff_ms(u.keyframe_failures?u.keyframe_failures-1:recovery_level);if(recovery_level<3)recovery_level++;
-            refresh_wait=0;refresh_due=now+(int64_t)delay*1000;refresh_remaining=UINT32_MAX;
+            recovering=true;answered=0;
+            refresh_wait=0;refresh_due=u.keyframe_failures?now+1000LL*OFT_VIDEO_RETRY_MS:now;refresh_remaining=UINT32_MAX;
             missed_picture=1;
-            char why[64];snprintf(why,sizeof(why),"Picture request %s; asking again in %u s",u.keyframe_reason,delay/1000);
+            char why[64];snprintf(why,sizeof(why),"Picture request %s; asking again in %u s",u.keyframe_reason,OFT_VIDEO_RETRY_MS/1000);
             if(u.keyframe_failures)detail(why);
             else if(!dec_res)detail("No new IDR came; asking again");
         }
-    }else if(refresh_remaining&&(now>=refresh_due||(wanted.load()&&!recovery_level))&&!u.action_busy){
+    }else if(refresh_remaining&&(now>=refresh_due||(wanted.load()&&!recovering))&&!u.action_busy){
         if(oft_udp_keyframe()){
             reassembly_reset.store(true);
             if(refresh_remaining!=UINT32_MAX)refresh_remaining--;
@@ -222,15 +224,20 @@ static void decode_worker(void *)
     if(!back){detail("Video unavailable: RGB allocation");vTaskDeleteWithCaps(nullptr);return;}
     ISVCDecoder *decoder=nullptr;unsigned current_epoch=0;int expected_frame_num=1;Unit u;
     unsigned shown=0,idr_ms=0,p_ms=0,convert_ms=0,late_ms=0;int64_t counted=0,rested=0;
+    bool skipped=false;
     for(;;){
         if(xQueueReceive(units,&u,decoder?pdMS_TO_TICKS(200):portMAX_DELAY)!=pdTRUE){
             oft_udp_snapshot_t s;oft_udp_snapshot(&s);
             if(decoder&&(s.state==OFT_UDP_OFF||s.state==OFT_UDP_FAULT)){
-                decoder->Uninitialize();WelsDestroyDecoder(decoder);decoder=nullptr;
+                decoder->Uninitialize();WelsDestroyDecoder(decoder);decoder=nullptr;skipped=false;
             }
             continue;
         }
         if(u.epoch!=epoch.load()){release(u);detail("Picture superseded");continue;}
+        if(!u.idr&&(skipped||(answered.load()>2&&!oft_udp_moving()))){
+            skipped=true;if(oft_udp_moving())want_idr();
+            release(u);continue;
+        }
         bool first=!decoder||current_epoch!=u.epoch;
         int64_t now=esp_timer_get_time();
         if(now-rested>1000000){vTaskDelay(1);rested=now;}
@@ -273,7 +280,7 @@ static void decode_worker(void *)
                 good=false;result=(int)dsBitstreamError;
             }else expected_frame_num=frame_num+u.kept;
         }
-        if(good&&u.idr){wanted=false;idr_ms=decode_ms;}
+        if(good&&u.idr){wanted=false;skipped=false;idr_ms=decode_ms;}
         else if(good)p_ms=p_ms?(p_ms*7+decode_ms+4)/8:decode_ms;
         if(good&&u.epoch==epoch.load()){
             int64_t convert_start=esp_timer_get_time();convert(planes,info,back);

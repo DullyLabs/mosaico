@@ -102,6 +102,8 @@ bool oft_udp_keyframe(void)
        now-s.started_us<5000000||(s.keyframe_sent_us&&now-s.keyframe_sent_us<oft_video_request_gap_us(s.keyframe_failures)))return false;
     bool expected=false;return atomic_compare_exchange_strong(&keyframe_requested,&expected,true);
 }
+static atomic_llong moved_us;
+bool oft_udp_moving(void){long long at=atomic_load(&moved_us);return at&&esp_timer_get_time()-at<OFT_VIDEO_SETTLE_US;}
 void oft_udp_cancel_keyframe(void){atomic_store(&keyframe_requested,false);}
 void oft_udp_input(const oft_input_t *in){portENTER_CRITICAL(&mux);latest_input=*in;portEXIT_CRITICAL(&mux);}
 void oft_udp_disconnect(void){atomic_store(&disconnect_requested,true);oft_udp_wake();}
@@ -616,6 +618,7 @@ static void manager(void *unused)
                 /* Sample time after the cross-core snapshot: a newer GUI
                    event must not look like a future timestamp and false-fault. */
                 int64_t input_now=esp_timer_get_time();
+                if(input.active||action_pending||now<action_cooldown||setting_tx.active||settings.values.tracking)atomic_store(&moved_us,input_now);
                 bool link_fresh=last_packet_us&&input_now-last_packet_us<=300000;
                 oft_control_tick(&control,&input,!action_pending&&link_fresh,input_now,control_send,NULL);
                 if(control.state==OFT_CONTROL_FAULT)close_session(true,"Input/link watchdog or send fault");

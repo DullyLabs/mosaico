@@ -91,7 +91,7 @@ static void on_picture(lv_event_t *e) {
     lv_point_t p;
     lv_indev_get_point(lv_indev_active(), &p);
     if (code == LV_EVENT_PRESSED) {
-        ui.framing = esp_timer_get_time() - video.last_frame_us < 2000000 && p.x >= area.x1 && p.x <= area.x2 && p.y >= area.y1 && p.y <= area.y2;
+        ui.framing = esp_timer_get_time() - video.last_frame_us < 3000000 && p.x >= area.x1 && p.x <= area.x2 && p.y >= area.y1 && p.y <= area.y2;
         from = (lv_point_t){p.x - area.x1, p.y - area.y1};
     }
     if (!ui.framing) return;

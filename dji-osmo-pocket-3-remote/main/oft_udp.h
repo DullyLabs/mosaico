@@ -24,6 +24,7 @@ typedef struct {
 esp_err_t oft_udp_start(void);
 void oft_udp_wake(void);
 void oft_udp_snapshot(oft_udp_snapshot_t *out);
+bool oft_udp_moving(void); /* the camera is being steered or follows something, or did a moment ago */
 void oft_udp_input(const oft_input_t *input);
 void oft_udp_disconnect(void);
 bool oft_udp_action(bool flip);

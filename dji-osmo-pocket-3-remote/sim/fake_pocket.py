@@ -2,7 +2,7 @@
 """A pretend Pocket 3 for Espressif's emulator: pairs over Bluetooth, hands over its hotspot, then streams as the real one does.
 
 ./fake_pocket.py BLUETOOTH-PORT CLIP.h264... [--one-idr] [--refuse-second] [--lose-two] [--wakes]   needs Google's bumble. The emulator needs the options in OPTIONS, and prints go to stdout.
-A clip is an IDR and the P pictures after it, and SIGUSR1 turns to the next. --one-idr gives no IDR after the first, as some say the real one does; --refuse-second answers the second request with E1, and --lose-two loses the start of the IDRs for the fourth and fifth, and --wakes names no model until 3 s after it is first heard, then sends a status byte no log has shown."""
+A clip is an IDR and the P pictures after it, and SIGUSR1 turns to the next. SIGUSR2 refuses the next request and gives nothing for the one after. --one-idr gives no IDR after the first, as some say the real one does; --refuse-second answers the second request with E1, and --lose-two loses the start of the IDRs for the fourth and fifth, and --wakes names no model until 3 s after it is first heard, then sends a status byte no log has shown."""
 import asyncio, itertools, re, signal, struct, sys
 from pathlib import Path
 
@@ -41,11 +41,12 @@ class Camera(asyncio.DatagramProtocol):
             sps, pps, *pictures = [b"\0\0\0\1" + n for n in re.split(rb"\0\0\0?\x01", Path(clip).read_bytes())[1:]]
             self.clips.append((sps + pps, pictures))
         self.session = self.streaming = None
-        self.asked = []
+        self.asked, self.failing = [], 0
         self.box, self.tag, self.tracked = None, bytes(2), 0
         self.audio = bytes([0xC0, 4, 0x1D, 5, 0, 0, 0, 0, 16, 0, 0, 0, 0, 1, 1, 1, 50, 0x90, 0, 0, 0, 0, 0x90, 0, 0, 0, 0])      # as a real one with a DJI Mic 2
 
     def next_clip(self): self.clips.append(self.clips.pop(0))
+    def fail_twice(self): self.failing = 2
 
     def connection_made(self, transport): self.transport = transport
 
@@ -116,11 +117,12 @@ class Camera(asyncio.DatagramProtocol):
         if (receiver, group, command) == (0x48, 0, 0x81): self.tell(0x48, 0x40, 0, 0x82, bytes(64))
         elif (receiver, group, command) == (0x41, 9, 0xA8):
             self.asked.append(number)
-            refused = self.refuse_second and len(self.asked) == 2
+            refused, silent = self.refuse_second and len(self.asked) == 2 or self.failing == 2, self.failing == 1
+            self.failing -= self.failing > 0
             print("picture asked", len(self.asked), "refused" if refused else "", flush=True)
             if self.refuse_second and len(self.asked) == 3: self.tell(0x41, 0x80, 9, 0xA8, b"\xE1", self.asked[1])     # a late second answer, which the remote must ignore
             self.tell(0x41, 0x80, 9, 0xA8, b"\xE1" if refused else b"\0", number)
-            self.idr_due = not refused and not (self.one_idr and self.streaming)
+            self.idr_due = not refused and not silent and not (self.one_idr and self.streaming)
             self.streaming = self.streaming or asyncio.ensure_future(self.stream())
         elif (receiver, group, command) == (4, 4, 0x50): self.tell(4, 0x80, 4, 0x50, bytes([0, 1, 4, 1, 0, 5, 1, 1]), number)
         elif (receiver, group, command) == (1, 2, 0xA5): self.tell(1, 0x80, 2, 0xA5, bytes([0, bool(self.box)]) + self.tag, number)
@@ -162,6 +164,7 @@ async def main():
     clips = [word for word in sys.argv[2:] if not word.startswith("--")]
     _, camera = await loop.create_datagram_endpoint(lambda: Camera(clips, "--one-idr" in sys.argv, "--refuse-second" in sys.argv, "--lose-two" in sys.argv), ("127.0.0.1", UDP_PORT))
     loop.add_signal_handler(signal.SIGUSR1, camera.next_clip)
+    loop.add_signal_handler(signal.SIGUSR2, camera.fail_twice)
     wire = await open_transport(f"tcp-server:127.0.0.1:{sys.argv[1]}")
     remote = Controller("remote", host_source=wire.source, host_sink=wire.sink, link=link, public_address="00:11:22:33:44:55")
     remote.random_address = hci.Address("00:11:22:33:44:55", hci.Address.PUBLIC_DEVICE_ADDRESS)

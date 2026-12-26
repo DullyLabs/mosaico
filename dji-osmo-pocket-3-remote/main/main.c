@@ -13,6 +13,7 @@
 #include <driver/rtc_io.h>
 #include <esp_attr.h>
 #include <esp_log.h>
+#include <esp_pm.h>
 #include <esp_timer.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
@@ -109,6 +110,7 @@ void app_main(void) {
     lv_indev_t *touch = touch_start();
     show_battery();
 
+    if (esp_pm_configure(&(esp_pm_config_t){.max_freq_mhz = 320, .min_freq_mhz = 40})) ESP_LOGE("pocket3", "the processor cannot slow down");
     if (!error) error = oft_network_start();
     if (!error) error = oft_ble_start();
     if (!error) error = oft_udp_start();

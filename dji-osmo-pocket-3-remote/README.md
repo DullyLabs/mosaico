@@ -83,7 +83,7 @@ Open Settings with BOOT.
 
 - Portrait or landscape: turn the camera's screen or use its own setting; the sizes and zoom follow.
 - FPV mode: changing the gimbal to or from FPV centers the camera, so it cannot be done while recording.
-- Live picture: the picture is soft so that it comes more often; it is for framing.
+- Live picture: the picture is soft so that it comes more often; it is for framing. To save the battery it comes about once a second, and faster while you steer or track; the first moving picture takes about a second.
 - Wi-Fi band: 2.4 GHz only.
 
 ## Developer details

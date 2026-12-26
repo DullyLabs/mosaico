@@ -9,13 +9,10 @@ static void test_video_latency_budget(void)
     TEST_ASSERT_FALSE(oft_video_timely(1000000,999999,true));
 }
 
-static void test_image_backoff_is_bounded(void)
+static void test_a_failed_request_waits(void)
 {
-    TEST_ASSERT_EQUAL_UINT(4000,oft_video_backoff_ms(0));TEST_ASSERT_EQUAL_UINT(8000,oft_video_backoff_ms(1));
-    TEST_ASSERT_EQUAL_UINT(16000,oft_video_backoff_ms(2));TEST_ASSERT_EQUAL_UINT(30000,oft_video_backoff_ms(3));
-    TEST_ASSERT_EQUAL_UINT(30000,oft_video_backoff_ms(UINT32_MAX));
     TEST_ASSERT_EQUAL_UINT(800000,oft_video_request_gap_us(0));TEST_ASSERT_EQUAL_UINT(4000000,oft_video_request_gap_us(1));
-    TEST_ASSERT_EQUAL_UINT(8000000,oft_video_request_gap_us(2));TEST_ASSERT_EQUAL_UINT(30000000,oft_video_request_gap_us(UINT32_MAX));
+    TEST_ASSERT_EQUAL_UINT(4000000,oft_video_request_gap_us(UINT32_MAX));
 }
 
 static void test_only_an_unbroken_run_is_decoded(void)
@@ -35,7 +32,7 @@ static void test_a_lost_idr_is_asked_for_again(void)
     TEST_ASSERT_FALSE(oft_video_ask_again(799999,0,true));TEST_ASSERT_TRUE(oft_video_ask_again(800000,0,true));
     TEST_ASSERT_FALSE(oft_video_ask_again(1599999,1,true));TEST_ASSERT_TRUE(oft_video_ask_again(1600000,1,true));
     TEST_ASSERT_TRUE(oft_video_ask_again(3200000,2,true));TEST_ASSERT_FALSE(oft_video_ask_again(9000000,3,true));
-    TEST_ASSERT_FALSE(oft_video_ask_again(8000000,0,false));TEST_ASSERT_TRUE(oft_video_ask_again(8000001,0,false));
+    TEST_ASSERT_FALSE(oft_video_ask_again(4000000,0,false));TEST_ASSERT_TRUE(oft_video_ask_again(4000001,0,false));
     TEST_ASSERT_FALSE(oft_video_ask_again(9000000,1,false));
 }
 
@@ -55,4 +52,4 @@ static void test_picture_keeps_its_shape(void)
 }
 
 void oft_video_policy_selftests(void)
-{RUN_TEST(test_video_latency_budget);RUN_TEST(test_image_backoff_is_bounded);RUN_TEST(test_only_an_unbroken_run_is_decoded);RUN_TEST(test_a_lost_idr_is_asked_for_again);RUN_TEST(test_frame_numbers_wrap);RUN_TEST(test_picture_keeps_its_shape);}
+{RUN_TEST(test_video_latency_budget);RUN_TEST(test_a_failed_request_waits);RUN_TEST(test_only_an_unbroken_run_is_decoded);RUN_TEST(test_a_lost_idr_is_asked_for_again);RUN_TEST(test_frame_numbers_wrap);RUN_TEST(test_picture_keeps_its_shape);}

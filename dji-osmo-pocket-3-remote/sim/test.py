@@ -79,7 +79,7 @@ TESTS = [
     ("tracks while recording", "recording 1\n" + PICTURE + "tap 240 143\n", [track(499, 499, 186, 332)]),
     ("the joystick takes over", PICTURE + "track 700 500 200 300\nwait 150\npress 240 362\nmove 300 362\nrelease\n", ["stop tracking"]),
     ("stops tracking while something else is under way", "recording 1\n" + PICTURE + "track 700 500 200 300\nwait 150\ntap 32 78\n", ["stop tracking"]),
-    ("an old picture tracks nothing", PICTURE + "wait 2500\ntap 240 143\n", []),
+    ("an old picture tracks nothing", PICTURE + "wait 3200\ntap 240 143\n", []),
     ("time-plenty", "card 200000\n" + READY + "picture\nwait 200\n", []),
     ("no picture, nothing to track", READY + "tap 240 143\n", []),
     ("center beside the picture", READY + "picture\nwait 150\ntap 32 212\nwait 100\n", ["center"]),
