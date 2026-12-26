@@ -491,14 +491,18 @@ static void refresh_connect(void) {
     }
 }
 
+static void switch_app(void) {
+    platform_switch_app(ui.next_app);
+    ui.leaving = false;
+    apps_say("Not installed");
+}
+
 // Tries again by itself: the camera drops the link whenever it sleeps.
 static void keep_connected(void) {
     if (ui.leaving) {
         bool off = ble.state == OFT_BLE_OFF || ble.state == OFT_BLE_IDLE || ble.state == OFT_BLE_FAULT;
         if (lv_tick_elaps(ui.left_at) < 1500 && (!off || lv_tick_elaps(ui.left_at) < 400)) return;
-        platform_switch_app(ui.next_app);
-        ui.leaving = false;
-        apps_say("Not installed");
+        switch_app();
     }
     if (udp.state == OFT_UDP_READY) { ui.tries = 0; return; }
     if (!failed() || ui.stay || ui.tries >= TRIES || lv_tick_elaps(ui.tried_at) < RETRY_MS) return;
@@ -614,6 +618,8 @@ void ui_show_settings(void) {
 static void pick_app(int app) {
     if (ui.leaving) return;
     ui.next_app = app;
+    bool linked = udp.state != OFT_UDP_OFF || (ble.state != OFT_BLE_OFF && ble.state != OFT_BLE_SCANNING);
+    if (!linked) { switch_app(); return; }
     ui.leaving = true;
     ui.left_at = lv_tick_get();
     oft_udp_disconnect();
