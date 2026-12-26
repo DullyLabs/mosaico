@@ -1,0 +1,7 @@
+dependencies:
+  idf: ">=6.1.1"
+  lvgl/lvgl: "9.5.0"
+  espressif/esp_lcd_co5300: "2.2.0"
+  espressif/esp_lcd_touch_cst9220: "0.1.2"
+  espressif/bq27220: "0.2.0"
+  espressif/bmi270: "1.1.0"

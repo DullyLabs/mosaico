@@ -1,0 +1,5 @@
+build*/
+managed_components/
+sdkconfig
+home_config.h
+dji-osmo-pocket-3-remote/components/oft_openh264/vendor/

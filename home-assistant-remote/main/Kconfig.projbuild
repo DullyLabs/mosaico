@@ -1,0 +1,5 @@
+menu "Home remote"
+    config FAKE_HOME
+        bool "Run against the fake Home Assistant, for the emulator"
+        default n
+endmenu

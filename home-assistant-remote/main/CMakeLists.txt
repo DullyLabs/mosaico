@@ -1,0 +1,10 @@
+file(GLOB app ../app/*.c ../../common/*.c ../../common/fonts/*.c)
+if(CONFIG_FAKE_HOME)
+    list(APPEND app ../sim/fake_ha.c)
+endif()
+idf_component_register(SRCS main.c wifi.c ${app} INCLUDE_DIRS ../app ../sim
+                       PRIV_REQUIRES app_update esp_wifi nvs_flash esp_lcd esp_pm esp_timer esp_driver_i2c esp_driver_spi esp_driver_gpio esp_driver_ledc pthread)
+target_compile_options(${COMPONENT_LIB} PRIVATE -std=gnu17 -Wno-unused-parameter -Wno-format-zero-length)
+if(CONFIG_FAKE_HOME)
+    target_compile_definitions(${COMPONENT_LIB} PRIVATE HOME_CONFIG="../home_config.example.h")
+endif()

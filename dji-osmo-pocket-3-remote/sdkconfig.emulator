@@ -1,0 +1,2 @@
+# Espressif's emulator (1.6.0) can't start Bluetooth in an app that runs from PSRAM.
+CONFIG_SPIRAM_XIP_FROM_PSRAM=n

@@ -1,0 +1,6 @@
+file(GLOB sources *.c *.cpp ../../common/*.c ../../common/fonts/*.c)
+idf_component_register(SRCS ${sources} INCLUDE_DIRS "." LDFRAGMENTS linker.lf
+                       PRIV_REQUIRES app_update bt esp_driver_gpio esp_driver_i2c esp_driver_ledc esp_driver_spi esp_event esp_lcd esp_netif esp_timer esp_wifi
+                                     nvs_flash oft_openh264 oft_protocol)
+target_compile_options(${COMPONENT_LIB} PRIVATE -Wno-unused-parameter -Wno-format-zero-length)
+set_source_files_properties(oft_video.cpp PROPERTIES COMPILE_OPTIONS "-O3")

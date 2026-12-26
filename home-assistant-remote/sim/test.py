@@ -1,0 +1,122 @@
+#!/usr/bin/env python3
+"""Drives the simulator through each screen and checks what Home Assistant was asked. Run: make && ./test.py"""
+import subprocess, sys
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+HERE = Path(__file__).parent
+MAIN, SIDE, AC, TIMER = ('"entity_id":"%s"' % e for e in ("light.desk", "light.shelf", "climate.example", "timer.example_off"))
+LIGHTS, AIRCON, BACK, POWER = "tap 200 150\n", "tap 150 370\n", "tap 54 48\n", "tap 426 48\n"
+MODE, TIMERS = AIRCON + "tap 100 425\n", AIRCON + "tap 350 425\n"
+OFF = "set A off|26|quiet|heat\n"
+ALL_OFF = [f"light/turn_off {{{MAIN}}}", f"light/turn_off {{{SIDE}}}", f'climate/set_hvac_mode {{{AC},"hvac_mode":"off"}}']
+FRESH = "home\nnetwork 0\nnetwork 1\nwait 200\n"   # reads what `set` changed
+DAY, NIGHT = "hour 14\n" + FRESH + "hold\n", "hour 22\n" + FRESH + "hold\n"
+CHANGED = DAY + "tap 460 170\ntap 300 306\ntap 240 426\n"
+
+# name, script, the exact calls, and what `view` must hold
+TESTS = [
+    ("home light power turns both off", "tap 388 150\nwait 400\n", [f"light/turn_off {{{MAIN}}}", f"light/turn_off {{{SIDE}}}"], ["light0 on=0", "light1 on=0"]),
+    ("home light power turns off only the lit one", "set S off|0|-|0|0|0\n" + FRESH + "tap 388 150\nwait 400\n", [f"light/turn_off {{{MAIN}}}"], []),
+    ("home offers Evening by day", "hour 14\nset M off|0|-|0|0|0\nset S off|0|-|0|0|0\n" + FRESH + "tap 350 210\nwait 400\n",
+     [f'light/turn_on {{{e},"brightness":138,"color_temp_kelvin":2267}}' for e in (MAIN, SIDE)], []),
+    ("home offers Daylight by day", "hour 14\n" + FRESH + "tap 120 210\nwait 1800\n", [f'light/turn_on {{{MAIN},"brightness":255,"hs_color":[180,0]}}', f"light/turn_off {{{SIDE}}}"], []),
+    ("home offers Night Light at night", "hour 22\n" + FRESH + "tap 120 210\nwait 400\n", [f'light/turn_on {{{e},"brightness":5,"hs_color":[21,100]}}' for e in (MAIN, SIDE)], []),
+    ("home offers Red before seven", "hour 6\n" + FRESH + "tap 350 210\nwait 400\n", [f'light/turn_on {{{e},"brightness":5,"hs_color":[0,100]}}' for e in (MAIN, SIDE)], []),
+    ("home offers Day by day", "hour 7\n" + FRESH + "tap 120 428\nwait 1300\n", [f'climate/set_temperature {{{AC},"temperature":25,"hvac_mode":"heat_cool"}}'], []),
+    ("home offers Sleep at night", "hour 21\n" + FRESH + "tap 120 428\nwait 1500\n",
+     [f'climate/set_fan_mode {{{AC},"fan_mode":"low"}}', f'climate/set_temperature {{{AC},"temperature":23,"hvac_mode":"heat_cool"}}'], []),
+    ("home offers Heat", "tap 350 428\nwait 1300\n", [f'climate/set_temperature {{{AC},"temperature":24,"hvac_mode":"heat"}}'], ["ac mode=1"]),
+    ("home aircon power is one signal", "tap 388 370\nwait 400\n", [f'climate/set_hvac_mode {{{AC},"hvac_mode":"off"}}'], ["ac mode=0"]),
+    ("aircon turns back on in its last mode", OFF + FRESH + "tap 388 370\nwait 400\n", [f'climate/set_temperature {{{AC},"temperature":26,"hvac_mode":"heat"}}'], ["ac mode=1"]),
+    ("Daylight is the main light alone", LIGHTS + "tap 120 160\nwait 1800\n", [f'light/turn_on {{{MAIN},"brightness":255,"hs_color":[180,0]}}', f"light/turn_off {{{SIDE}}}"], ["light1 on=0"]),
+    ("Evening lights both", "set M off|0|-|0|0|0\nset S off|0|-|0|0|0\n" + FRESH + LIGHTS + "tap 350 160\nwait 400\n",
+     [f'light/turn_on {{{e},"brightness":138,"color_temp_kelvin":2267}}' for e in (MAIN, SIDE)], []),
+    ("Night Light", LIGHTS + "tap 120 300\nwait 400\n", [f'light/turn_on {{{e},"brightness":5,"hs_color":[21,100]}}' for e in (MAIN, SIDE)], []),
+    ("Red", LIGHTS + "tap 350 300\nwait 400\n", [f'light/turn_on {{{e},"brightness":5,"hs_color":[0,100]}}' for e in (MAIN, SIDE)], []),
+    ("side light brightness, by tap", LIGHTS + "tap 350 425\ntap 460 170\nwait 400\n", [f'light/turn_on {{{SIDE},"brightness":255}}'], ["light1 on=1 bri=255"]),
+    ("warmth", LIGHTS + "tap 350 425\ntap 460 300\nwait 400\n", [f'light/turn_on {{{SIDE},"color_temp_kelvin":6500}}'], []),
+    ("colour", LIGHTS + "tap 350 425\ntap 240 420\nwait 400\n", [f'light/turn_on {{{SIDE},"hs_color":[180,100]}}'], ["colored=1"]),
+    ("a colour then a warmth sends the last alone", LIGHTS + "tap 350 425\ndelay 300\ntap 460 170\ntap 240 420\ntap 460 300\nwait 1500\n",
+     [f'light/turn_on {{{SIDE},"brightness":255}}', f'light/turn_on {{{SIDE},"color_temp_kelvin":6500}}'], ["colored=0"]),
+    ("quick steps go as one signal", AIRCON + "tap 420 174\ntap 420 174\ntap 420 174\nwait 1300\n", [f'climate/set_temperature {{{AC},"temperature":27}}'], ["temp=27"]),
+    ("a step up and back sends nothing", AIRCON + "tap 420 174\ntap 76 174\nwait 1300\n", [], ["temp=24", "status=0"]),
+    ("temperature stops at 30", "set A cool|29|quiet|cool\n" + FRESH + AIRCON + "tap 420 174\ntap 420 174\ntap 420 174\nwait 1300\n", [f'climate/set_temperature {{{AC},"temperature":30}}'], ["temp=30"]),
+    ("Day", AIRCON + "tap 60 310\nwait 1300\n", [f'climate/set_temperature {{{AC},"temperature":25,"hvac_mode":"heat_cool"}}'], ["ac mode=3 temp=25 fan=1"]),
+    ("Sleep sets the fan first", AIRCON + "tap 180 310\nwait 1500\n",
+     [f'climate/set_fan_mode {{{AC},"fan_mode":"low"}}', f'climate/set_temperature {{{AC},"temperature":23,"hvac_mode":"heat_cool"}}'], ["ac mode=3 temp=23 fan=2"]),
+    ("Heat", AIRCON + "tap 300 310\nwait 1300\n", [f'climate/set_temperature {{{AC},"temperature":24,"hvac_mode":"heat"}}'], ["ac mode=1"]),
+    ("Heat again is sent again", "set A heat|24|quiet|heat\n" + FRESH + AIRCON + "tap 300 310\nwait 1300\n", [f'climate/set_temperature {{{AC},"temperature":24,"hvac_mode":"heat"}}'], ["status=0"]),
+    ("Fan runs 15 minutes", AIRCON + "tap 420 310\nwait 1500\n",
+     [f'timer/start {{{TIMER},"duration":"0:15:00"}}', f'climate/set_fan_mode {{{AC},"fan_mode":"low"}}', f'climate/set_temperature {{{AC},"temperature":24,"hvac_mode":"fan_only"}}'],
+     ["ac mode=5", "timer=89"]),
+    ("leaving Fan cancels its timer", "set A fan_only|24|low|fan_only\n" + FRESH + AIRCON + "tap 60 310\nwait 1300\n",
+     [f"timer/cancel {{{TIMER}}}", f'climate/set_temperature {{{AC},"temperature":25,"hvac_mode":"heat_cool"}}'], ["timer=0"]),
+    ("modes", MODE + "tap 420 160\nwait 1300\n", [f'climate/set_temperature {{{AC},"temperature":24,"hvac_mode":"dry"}}'], ["ac mode=4"]),
+    ("fan speed", MODE + "tap 430 306\nwait 1300\n", [f'climate/set_fan_mode {{{AC},"fan_mode":"high"}}'], ["fan=4"]),
+    ("Send Again", MODE + "tap 240 425\nwait 400\n", [f'climate/set_temperature {{{AC},"temperature":24,"hvac_mode":"cool"}}'], ["status=0"]),
+    ("off timer", TIMERS + "tap 240 160\nwait 400\n", [f'timer/start {{{TIMER},"duration":"1:00:00"}}'], ["timer=3"]),
+    ("off timer cancels", TIMERS + "tap 240 160\nwait 300\ntap 350 425\ntap 240 425\nwait 400\n", [f'timer/start {{{TIMER},"duration":"1:00:00"}}', f"timer/cancel {{{TIMER}}}"], ["timer=0"]),
+    ("no off timer while off", OFF + FRESH + TIMERS + "tap 240 160\nwait 1300\n", [], ["timer=0"]),
+    ("swipe back is no tap", LIGHTS + "press 60 160\nmove 100 160\nmove 160 160\nmove 230 160\nmove 300 160\nrelease\nwait 300\ntap 388 370\nwait 400\n", [f'climate/set_hvac_mode {{{AC},"hvac_mode":"off"}}'], []),
+    ("a refusal undoes the light", "status 400\ntap 388 150\nwait 500\n", [], ["light0 on=1", "status=2"]),
+    ("a refusal keeps the aircon for Send Again", "status 400\ntap 388 370\nwait 400\nstatus 200\nwait 3500\n" + MODE + "tap 240 425\nwait 400\n",
+     [f'climate/set_hvac_mode {{{AC},"hvac_mode":"off"}}'], ["ac mode=0", "status=0"]),
+    ("a busy Home Assistant is asked again", "status 503\ntap 388 370\nwait 700\nstatus 200\nwait 2500\n", [f'climate/set_hvac_mode {{{AC},"hvac_mode":"off"}}'], ["ac mode=0"]),
+    ("a change waits for the network", "network 0\ntap 388 370\nwait 300\nnetwork 1\nwait 400\n", [f'climate/set_hvac_mode {{{AC},"hvac_mode":"off"}}'], ["ac mode=0"]),
+    ("a timer is never started twice", TIMERS + "silent 1\ntap 240 160\nwait 700\nsilent 0\nwait 1500\n", [], ["timer_failed=1"]),
+    ("too old is given up", "network 0\ntap 388 370\nwait 21500\nnetwork 1\nwait 600\n", [], ["ac mode=2", "status=2"]),
+    ("an old change is not sent after a busy spell", "status 503\ntap 388 370\nwait 19000\nstatus 200\nwait 5000\n", [], ["ac mode=2"]),
+    ("holding + stops where it was let go", AIRCON + "press 420 174\nwait 560\nrelease\nwait 1300\n", [f'climate/set_temperature {{{AC},"temperature":26}}'], ["temp=26"]),
+    ("sleep undoes what was never sent", "status 503\ntap 388 150\nwait 100\npause\nstatus 200\nwait 600\n", [], ["light0 on=1", "light1 on=1", "status=0"]),
+    ("a refused token says so", "status 401\n" + FRESH, [], ["link=3"]),
+    ("BOOT turns everything off, from any page", AIRCON + "boot\ntap 388 370\nwait 400\n",
+     ALL_OFF + [f'climate/set_temperature {{{AC},"temperature":24,"hvac_mode":"cool"}}'], ["light0 on=0", "light1 on=0", "ac mode=2"]),
+    ("BOOT asks even what shows as off", OFF + FRESH + "boot\nwait 1300\n", ALL_OFF, ["light0 on=0", "light1 on=0", "ac mode=0", "status=0"]),
+    ("BOOT turns off what was turned on elsewhere", "network 0\nset A off|24|quiet|cool\nnetwork 1\nwait 300\npause\nset A cool|24|quiet|cool\nboot\nwait 600\n", ALL_OFF, ["light0 on=0", "ac mode=0"]),
+    ("after BOOT, quick taps still go as one", "boot\nwait 600\ntap 388 370\nwait 1200\n" + AIRCON + "tap 420 174\nwait 300\ntap 420 174\nwait 1300\n",
+     ALL_OFF + [f'climate/set_temperature {{{AC},"temperature":24,"hvac_mode":"cool"}}', f'climate/set_temperature {{{AC},"temperature":26}}'], ["temp=26"]),
+    ("BOOT waits for the network", "network 0\nboot\nwait 300\nnetwork 1\nwait 600\n", ALL_OFF, ["light0 on=0", "light1 on=0", "ac mode=0"]),
+    ("BOOT does nothing during Wi-Fi setup", "wifi\nboot\nwait 400\n", [], ["light0 on=1", "ac mode=2"]),
+    ("Settings: a drag dims the screen", DAY + "press 240 170\nmove 100 170\nmove 20 170\nrelease\n", [], ["brightness=5 off=15 buzz=1"]),
+    ("Settings: brightest at the end", DAY + "press 240 170\nmove 470 170\nrelease\n", [], ["brightness=100 "]),
+    ("Settings: lower still at night", NIGHT + "press 240 170\nmove 20 170\nrelease\n", [], ["brightness=1 "]),
+    ("Settings last through the day", CHANGED + "hour 20\n" + FRESH, [], ["brightness=100 off=60 buzz=0"]),
+    ("Settings go back to normal at nine", CHANGED + "hour 21\n" + FRESH, [], ["brightness=5 off=15 buzz=1"]),
+    ("Settings go back to normal at seven", NIGHT + "tap 460 170\nhour 7\n" + FRESH, [], ["brightness=60 "]),
+    ("dim from nine", "hour 21\n" + FRESH, [], ["brightness=5 "]),
+    ("dim until seven", "hour 6\n" + FRESH, [], ["brightness=5 "]),
+    ("bright from seven", "hour 7\n" + FRESH, [], ["brightness=60 "]),
+    ("lights off by day stays bright", "hour 14\nset M off|0|-|0|0|0\nset S off|0|-|0|0|0\n" + FRESH, [], ["light0 on=0", "light1 on=0", "brightness=60 "]),
+    ("Settings: screen off time and vibration", DAY + "tap 300 306\ntap 240 426\n", [], ["brightness=60 off=60 buzz=0"]),
+    ("Settings goes back to Home", "hold\n" + BACK + "tap 388 370\nwait 400\n", ALL_OFF[2:], ["ac mode=0"]),
+    ("Settings does not open during Wi-Fi setup", "wifi\nhold\ntap 240 426\nwait 100\n", [], ["buzz=1"]),
+    ("BOOT turns everything off from Settings", "hold\nboot\nwait 600\n", ALL_OFF, ["ac mode=0"]),
+    ("Pocket 3 restarts into the other app", "tap 240 22\nwait 200\n", [], ["switch app"]),
+    ("a change elsewhere shows", "set M off|0|-|0|0|0\nwait 10500\n", [], ["light0 on=0"]),
+]
+DRAG = LIGHTS + "tap 350 425\npress 20 170\n" + "".join(f"move {x} 170\n" for x in range(24, 460, 6)) + "release\nwait 700\n"
+
+
+def simulate(job):
+    index, script = job
+    out = subprocess.run([HERE / "build/sim", str(18200 + index)], input=script + "calls\nview\n", capture_output=True, text=True, timeout=60)
+    if out.returncode: return [], f"exit {out.returncode} {out.stderr}"
+    said, rest = out.stdout.split("calls:\n")
+    calls, view = rest.split("light0", 1)
+    return calls.splitlines(), said + "light0" + view
+
+
+failed = 0
+with ThreadPoolExecutor(8) as pool:
+    results = list(pool.map(simulate, enumerate([t[1] for t in TESTS] + [DRAG])))
+for (name, _, want, holds), (calls, view) in zip(TESTS, results):
+    problems = ([f"calls {calls}\n    want  {want}"] if calls != want else []) + [f"no {h!r} in {view}" for h in holds if h not in view]
+    failed += bool(problems)
+    print("FAIL" if problems else "ok  ", name, *["\n    " + p for p in problems])
+calls = results[-1][0]
+ok = 3 <= len(calls) <= 12 and '"brightness":255' in calls[-1]
+failed += not ok
+print("ok  " if ok else "FAIL", f"a two-second drag sends {len(calls)} calls, the last one where the finger stopped")
+print(f"{len(results) - failed} of {len(results)} passed")
+sys.exit(bool(failed))

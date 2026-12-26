@@ -1,0 +1,5 @@
+# ESP-IDF 6.1.1 runs this at power-on, before the code is copied to PSRAM, and crashes. Fixed after it (esp-idf beb039e98): drop this file then.
+[mapping:ocode]
+archive: libesp_hw_support.a
+entries:
+    ocode_init (noflash)
