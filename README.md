@@ -8,7 +8,7 @@ Two apps on Espressif's 480×480 touchscreen gadget, in C with LVGL and ESP-IDF 
   - `app/`: the screens and the Home Assistant client. Runs on the Mosaico and in the simulator.
   - `main/`: Wi-Fi, sleep and the buttons.
   - `sim/`: the same screens on a Mac against a fake Home Assistant.
-- [`dji-osmo-pocket-3-remote/`](dji-osmo-pocket-3-remote): the camera remote. Its `sim/` has a pretend camera and also runs the protocol tests.
+- [`dji-osmo-pocket-3-remote/`](dji-osmo-pocket-3-remote): the camera remote. Its `sim/` has a pretend camera and also runs the protocol tests. It passes those but does not work on a real Mosaico yet.
 - [`common/`](common): what both use: the screen, touch, battery gauge and app switch (`board.c`), drawing parts, fonts, LVGL's settings and the flash layout.
 
 To test either app: `cd <app>/sim && make && ./test.py`
@@ -57,4 +57,6 @@ The token and the Wi-Fi password are only ever on the Mosaico. The built app hol
 
     idf.py -B build-emulator -DSDKCONFIG=build-emulator/sdkconfig "-DSDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.emulator" build
 
-Fonts: Nunito (OFL) and Material Symbols Rounded (Apache 2.0). The Pocket 3 remote grew from OpenFrameTap-Mosaico (MIT), see [its notices](dji-osmo-pocket-3-remote/THIRD_PARTY_NOTICES.md).
+## License
+
+MIT, see [LICENSE](LICENSE). The Pocket 3 remote grew from OpenFrameTap-Mosaico, also MIT: see [its notices](dji-osmo-pocket-3-remote/THIRD_PARTY_NOTICES.md). The fonts keep their own licenses, in `common/fonts/`: Nunito (OFL) and Material Symbols Rounded (Apache 2.0).
