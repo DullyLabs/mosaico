@@ -15,6 +15,7 @@ static uint16_t frame[SIZE * SIZE], draw[SIZE * SIZE];
 static long drawn;
 static lv_point_t finger;
 static bool down;
+static lv_indev_t *touch;
 
 static uint32_t ticks(void) {
     struct timespec t;
@@ -82,17 +83,19 @@ static void screen_init(void) {
     lv_display_t *display = lv_display_create(SIZE, SIZE);
     lv_display_set_buffers(display, draw, NULL, sizeof draw, LV_DISPLAY_RENDER_MODE_PARTIAL);
     lv_display_set_flush_cb(display, flush);
-    lv_indev_t *touch = lv_indev_create();
+    touch = lv_indev_create();
     lv_indev_set_type(touch, LV_INDEV_TYPE_POINTER);
     lv_indev_set_read_cb(touch, read_finger);
 }
 
+static void touch_screen(bool pressed, int ms) { down = pressed; lv_indev_read(touch); run(ms); }
+
 // Whether the line was one of these: tap X Y | press X Y | move X Y | release | wait MS | shot FILE.png
 static bool screen_command(const char *word, int a, int b, const char *rest) {
-    if (!strcmp(word, "tap")) { finger = (lv_point_t){a, b}; down = true; run(50); down = false; run(50); }
-    else if (!strcmp(word, "press")) { finger = (lv_point_t){a, b}; down = true; run(40); }
-    else if (!strcmp(word, "move")) { finger = (lv_point_t){a, b}; run(25); }
-    else if (!strcmp(word, "release")) { down = false; run(40); }
+    if (!strcmp(word, "tap")) { finger = (lv_point_t){a, b}; touch_screen(true, 50); touch_screen(false, 50); }
+    else if (!strcmp(word, "press")) { finger = (lv_point_t){a, b}; touch_screen(true, 40); }
+    else if (!strcmp(word, "move")) { finger = (lv_point_t){a, b}; touch_screen(down, 25); }
+    else if (!strcmp(word, "release")) touch_screen(false, 40);
     else if (!strcmp(word, "wait")) run(a);
     else if (!strcmp(word, "shot")) { run(30); shot(rest); }
     else return false;
