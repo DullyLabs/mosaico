@@ -196,7 +196,7 @@ static bool setting_start(oft_setting_action_t c,unsigned a,unsigned b,int64_t n
 {
     uint16_t seq;setting_send_due=now+100000; // <=10Hz, one pending SET, latest slider input only
     if(!setting_send(c,a,b,&seq))return false;
-    if(c==OFT_SET_GIMBAL)action_cooldown=now+2000000; // it may recenter, as an action does
+    if(c==OFT_SET_GIMBAL)action_cooldown=now+2000000; // it recenters, as an action does
     setting_tx=(typeof(setting_tx)){.active=true,.action=c,.a=a,.b=b,.sequence=seq,.at=now};
     portENTER_CRITICAL(&mux);settings.busy=true;view.settings_busy=true;settings.detail[0]=0;portEXIT_CRITICAL(&mux);return true;
 }

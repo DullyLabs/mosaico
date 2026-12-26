@@ -7,7 +7,7 @@ extern "C" {
 #endif
 enum {OFT_VIDEO_WIDTH=352,OFT_VIDEO_HEIGHT=198};
 typedef struct {
-    bool ready;
+    bool ready,portrait;
     unsigned decode_errors;
     int64_t last_frame_us;
 } oft_video_snapshot_t;

@@ -23,15 +23,16 @@ To test either app: `cd <app>/sim && make && ./test.py`
 
 A touch doesn't wake the screen. Settings is also at the top of Home. What it changes goes back to normal at 21:00 and 07:00, and when it is switched off or changes apps. The normal values are in `home-assistant-remote/app/ui.c`: 60% by day, 25% from 21:00, 5% from midnight to 07:00, screen off after 15 s, vibration on.
 
-In the Pocket 3 remote AI records or takes a photo. Held, it switches between photo and video, or does what you pick in Settings: turn around, center, or joystick and tilting. BOOT opens Settings there too: brightness, which it remembers, that choice, how to steer, and disconnect. Without a camera it sleeps after three minutes.
+In the Pocket 3 remote AI records or takes a photo. Held, it switches between photo and video, or does what you pick in Settings: turn around, center, joystick and tilting, or landscape and portrait. BOOT opens Settings there too: brightness, which it remembers, that choice, how to steer, gimbal mode and speed, and disconnect. Without a camera it sleeps after three minutes.
 
 ## The Pocket 3
 
 On the camera, set Settings > Wireless Connection > Wi-Fi Frequency to 2.4 GHz, the only band the Mosaico has, and close DJI Mimo. Then turn the camera on near the Mosaico. The first time, tap Confirm on the camera; after that it connects by itself. The camera hands over its Wi-Fi password each time, so there is nothing to type and nothing to lose. The home Wi-Fi and token stay where they are.
 
 - Joystick: put a finger anywhere on it and drag; further is faster, and letting go stops. Or pick Tilting in Settings: hold the disc for a second, then tilt the Mosaico to aim.
-- Three bars: photo or video, zoom, exposure, size, frame rate, color, warmth, focus, photo timer, gimbal mode and speed, center, turn around. The camera remembers what you set, D-Log M included.
-- Portrait or landscape is the camera's own choice, by turning its screen. The sizes and zoom follow it.
+- Three bars: photo or video, zoom, exposure, size, frame rate, color, photo shape, file and timer, center, turn around, orientation. The camera remembers what you set, D-Log M included.
+- Orientation asks the camera for landscape or portrait. Nobody has shown that a Pocket 3 obeys it; turning the camera's screen always works, and the sizes and zoom follow.
+- Changing the gimbal to or from FPV centers the camera, so it can't be done while recording.
 - The picture is soft so that it comes more often: it is for framing.
 
 ## Your home

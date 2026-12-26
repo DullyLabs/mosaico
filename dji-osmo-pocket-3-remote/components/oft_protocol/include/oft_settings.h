@@ -9,8 +9,8 @@ typedef enum {
     OFT_SETTINGS_SUB_COUNT,
     OFT_SET_VIDEO=20,OFT_SET_ZOOM,OFT_SET_MODE,OFT_SET_PHOTO_SIZE,OFT_SET_PHOTO_FILE,
     OFT_GET_PHOTO_SIZE,OFT_GET_PHOTO_FILE,
-    /* Done once the camera accepts them; the three SETs up to OFT_SET_TILT_LOCK go to the gimbal. */
-    OFT_SET_EV,OFT_SET_WARMTH,OFT_SET_COLOR,OFT_SET_FOCUS,OFT_SET_TIMER,OFT_SET_GIMBAL,OFT_SET_TILT_LOCK,OFT_SET_GIMBAL_SPEED
+    /* Done once the camera accepts them; those from OFT_SET_GIMBAL on go to the gimbal. */
+    OFT_SET_EV,OFT_SET_COLOR,OFT_SET_TIMER,OFT_SET_ORIENTATION,OFT_SET_GIMBAL,OFT_SET_TILT_LOCK,OFT_SET_GIMBAL_SPEED
 } oft_setting_action_t;
 #define OFT_EV_ZERO 0x10
 enum {OFT_GIMBAL_FOLLOW,OFT_GIMBAL_TILT_LOCKED,OFT_GIMBAL_FPV};
@@ -20,8 +20,8 @@ typedef struct {
     bool video_valid,lens_valid,photo_valid,photo_file_valid,video_cap_valid,reference_pairs;
     uint16_t lens;uint32_t fov;uint8_t photo_size,photo_aspect,photo_file;
     uint8_t photo_sizes[8],photo_files[8],photo_size_count,photo_file_count;
-    bool ev_valid,warmth_valid,color_valid,focus_valid,timer_valid,gimbal_valid,gimbal_speed_valid,tilt_locked,portrait_valid,portrait;
-    uint8_t ev,warmth,color,focus,timer,gimbal,gimbal_speed; /* EV in thirds from OFT_EV_ZERO, warmth in 100 K or 0 for auto */
+    bool ev_valid,color_valid,timer_valid,gimbal_valid,gimbal_speed_valid,tilt_locked,portrait_valid,portrait;
+    uint8_t ev,color,timer,gimbal,gimbal_speed; /* EV in thirds from OFT_EV_ZERO */
     unsigned updates,unknown,malformed;
     int64_t video_us,lens_us,photo_us,photo_file_us;
 } oft_settings_state_t;

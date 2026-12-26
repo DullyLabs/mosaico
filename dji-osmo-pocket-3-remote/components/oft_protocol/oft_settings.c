@@ -59,13 +59,13 @@ bool oft_settings_observe(oft_settings_state_t *s,const oft_duml_frame_t *f,int6
             s->pair_count=p[3];s->video_cap_valid=true;ok=true;
         }break;
     case OFT_SUB_VIDEO:if(n>=2){s->resolution=p[0];s->fps=p[1];s->video_valid=true;s->video_us=now;ok=true;}break;
-    case OFT_SUB_LENS:if(n>=16){if(p[0]==0xb1||p[0]==0xb2){s->focus=p[0]-0xb0;s->focus_valid=true;}s->lens=le16(p+14);s->lens_valid=s->lens>=217&&s->lens<=868;s->lens_us=now;ok=true;}break;
+    case OFT_SUB_LENS:if(n>=16){s->lens=le16(p+14);s->lens_valid=s->lens>=217&&s->lens<=868;s->lens_us=now;ok=true;}break;
     case OFT_SUB_FOV:if(n>=4){s->fov=(uint32_t)p[0]|((uint32_t)p[1]<<8)|((uint32_t)p[2]<<16)|((uint32_t)p[3]<<24);ok=true;}break;
     case OFT_SUB_PHOTO:if(n>=5){s->photo_size=p[3];s->photo_aspect=p[4];s->photo_valid=true;s->photo_us=now;ok=true;}break;
     case OFT_SUB_PHOTO_SIZE_CAP:s->photo_size_count=0;ok=enum_list(p,n,s->photo_sizes,&s->photo_size_count);break;
     case OFT_SUB_PHOTO_FILE_CAP:s->photo_file_count=0;ok=enum_list(p,n,s->photo_files,&s->photo_file_count);break;
     case OFT_SUB_EXPOSURE:if(n>=7&&p[6]>=0x07&&p[6]<=0x19){s->ev=p[6];s->ev_valid=ok=true;}break;
-    case OFT_SUB_IMAGE:if(n>=6){s->color=p[2];s->warmth=p[4]?p[5]:0;s->warmth_valid=s->color_valid=ok=true;}break;
+    case OFT_SUB_IMAGE:if(n>=6){s->color=p[2];s->color_valid=ok=true;}break;
     case OFT_SUB_PHOTO_TIMER:if(n>=8&&p[7]<=7){s->timer=p[7];s->timer_valid=ok=true;}break;
     case OFT_SUB_ORIENTATION:if(n>=1&&p[0]<=1){s->portrait=p[0];s->portrait_valid=ok=true;}break;
     default:s->unknown++;return true;
@@ -110,10 +110,10 @@ size_t oft_settings_build(oft_setting_action_t c,unsigned a,unsigned b,uint16_t 
     case OFT_SET_PHOTO_SIZE:if(a>5||(b!=1&&b!=3))return 0;id=0x12;n=2;p[0]=a;p[1]=b;break;
     case OFT_SET_PHOTO_FILE:if((a!=1&&a!=2)||b)return 0;id=0x16;n=1;p[0]=a;break;
     case OFT_SET_EV:if(a<0x07||a>0x19||b)return 0;id=0x2e;n=1;p[0]=a;break;
-    case OFT_SET_WARMTH:if((a&&(a<20||a>100))||b)return 0;id=0x2c;n=5;p[0]=a?6:0;p[1]=a;break;
     case OFT_SET_COLOR:if((a&&a!=0x3c&&a!=0x3d)||b)return 0;id=0x42;n=1;p[0]=a;break;
-    case OFT_SET_FOCUS:if((a!=1&&a!=2)||b)return 0;id=0x24;n=1;p[0]=a;break;
     case OFT_SET_TIMER:if((a&&a!=3&&a!=5&&a!=7)||b)return 0;id=0x4a;n=6;p[1]=1;p[2]=a;break;
+    /* Decision: sent though unproven, to try it: the name is from DJI Mimo, and 1 for portrait a guess from DJI's older SDK. */
+    case OFT_SET_ORIENTATION:if(a>1||b)return 0;id=0xb9;n=1;p[0]=a;break;
     case OFT_SET_GIMBAL:if(a>OFT_GIMBAL_FPV||b)return 0;receiver=set=4;id=0x4c;n=2;p[0]=a==OFT_GIMBAL_FPV?1:2;p[1]=8;break;
     case OFT_SET_TILT_LOCK:if(a>1||b)return 0;receiver=set=4;id=0x50;n=4;p[1]=4;p[2]=1;p[3]=a;break;
     case OFT_SET_GIMBAL_SPEED:if(a>2||b)return 0;receiver=set=4;id=0x50;n=4;p[1]=5;p[2]=1;p[3]=a;break;
@@ -149,9 +149,7 @@ void oft_settings_accepted(oft_settings_state_t *s,oft_setting_action_t c,unsign
 {
     switch(c){
     case OFT_SET_EV:s->ev=a;s->ev_valid=true;break;
-    case OFT_SET_WARMTH:s->warmth=a;s->warmth_valid=true;break;
     case OFT_SET_COLOR:s->color=a;s->color_valid=true;break;
-    case OFT_SET_FOCUS:s->focus=a;s->focus_valid=true;break;
     case OFT_SET_TIMER:s->timer=a;s->timer_valid=true;break;
     case OFT_SET_GIMBAL:s->gimbal=a==OFT_GIMBAL_FPV?a:OFT_GIMBAL_FOLLOW;s->gimbal_valid=true;break;
     case OFT_SET_TILT_LOCK:s->tilt_locked=a;break;

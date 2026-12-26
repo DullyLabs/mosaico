@@ -1,5 +1,5 @@
 // Runs the Pocket 3 screens on a Mac against a pretend camera, driven by lines on stdin: those of ../../common/sim/screen.h, and
-//   ble STATE CHOICES | wifi STATE | udp STATE | mode video|photo | portrait 0|1 | square | recording 0|1 | tilt CALIBRATED TRACKING | limit MASK | picture | said WORDS | battery PERCENT CHARGING | hold | boot | ai (held)
+//   ble STATE CHOICES | wifi STATE | udp STATE | mode video|photo | portrait 0|1 | square | exposure EV | recording 0|1 | tilt CALIBRATED TRACKING | limit MASK | picture | said WORDS | battery PERCENT CHARGING | hold | boot | ai (held)
 #include "../../common/platform.h"
 #include "../../common/sim/screen.h"
 #include "../main/ui.h"
@@ -46,6 +46,7 @@ bool oft_udp_setting(oft_setting_action_t action, unsigned a, unsigned b) {
     if (ok && action == OFT_SET_ZOOM) set.values.lens = a;
     if (!ok) { strcpy(set.detail, "Not available now"); set.failures++; }
     if (ok) oft_settings_accepted(&set.values, action, a);
+    if (ok && action == OFT_SET_ORIENTATION && set.values.portrait_valid) set.values.portrait = a;     // one that has not said ignores it
     if (ok && action == OFT_SET_VIDEO) { set.values.resolution = a; set.values.fps = b; }
     return ok;
 }
@@ -85,7 +86,7 @@ int main(void) {
     set_mode(false);
     set.values = (oft_settings_state_t){.resolution = 0x10, .fps = 3, .video_valid = true, .lens_valid = true, .lens = 217,
                                         .photo_valid = true, .photo_aspect = 1, .photo_file_valid = true, .photo_file = 1,
-                                        .ev_valid = true, .ev = OFT_EV_ZERO, .warmth_valid = true, .color_valid = true, .focus_valid = true, .focus = 2, .timer_valid = true, .gimbal_valid = true, .gimbal_speed_valid = true, .gimbal_speed = 1};
+                                        .ev_valid = true, .ev = OFT_EV_ZERO, .color_valid = true, .timer_valid = true, .gimbal_valid = true, .gimbal_speed_valid = true, .gimbal_speed = 1};
     oft_settings_reference_pairs(&set.values, 1);
     ui_init();
     ui_set_battery(82, false);
@@ -112,6 +113,7 @@ int main(void) {
             set.values.resolution = a ? 0x6c : 0x10;
             oft_settings_reference_pairs(&set.values, 1);
         } else if (!strcmp(word, "square")) set.values.photo_aspect = 3;
+        else if (!strcmp(word, "exposure")) set.values.ev = a;
         else if (!strcmp(word, "recording")) udp.camera.recording = a;
         else if (!strcmp(word, "tilt")) { udp.head_sensor_calibrated = a; udp.head_tracking = b; }
         else if (!strcmp(word, "limit")) udp.head_limit_mask = a;

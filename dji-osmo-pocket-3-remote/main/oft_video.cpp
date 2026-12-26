@@ -31,7 +31,7 @@ static std::atomic<bool> accepting{false},reassembly_reset{false},visible{false}
 static std::atomic<unsigned> epoch{1},queued_bytes{0};
 static portMUX_TYPE mux=portMUX_INITIALIZER_UNLOCKED;
 static struct {
-    bool ready;
+    bool ready,portrait;
     int decoder_result;
     unsigned decode_errors;
     uint32_t last_idr_generation;
@@ -143,7 +143,7 @@ static void refresh_worker(void *)
 extern "C" void oft_video_snapshot(oft_video_snapshot_t *out)
 {
     portENTER_CRITICAL(&mux);
-    out->ready=state.ready;out->decode_errors=state.decode_errors;out->last_frame_us=state.last_frame_us;
+    out->ready=state.ready;out->portrait=state.portrait;out->decode_errors=state.decode_errors;out->last_frame_us=state.last_frame_us;
     portEXIT_CRITICAL(&mux);
 }
 extern "C" void oft_video_feed(const uint8_t *data,size_t size,int64_t at)
@@ -282,7 +282,7 @@ static void decode_worker(void *)
             uint32_t gen=image_generation;xSemaphoreGive(image_lock);
             int64_t done=esp_timer_get_time();shown++;late_ms=(unsigned)((done-u.at)/1000);
             portENTER_CRITICAL(&mux);
-            state.ready=true;state.last_frame_us=done;
+            state.ready=true;state.portrait=h>w;state.last_frame_us=done;
             if(u.idr){state.last_idr_generation=gen;state.last_idr_source_us=u.at;}
             portEXIT_CRITICAL(&mux);
             wake_ui();
