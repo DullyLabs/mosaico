@@ -57,7 +57,10 @@ size_t oft_media_feed(oft_media_t *s,const uint8_t *p,size_t n,int64_t now)
 uint32_t oft_media_nal_mask(const uint8_t *p,size_t n)
 {
     uint32_t mask=0;
-    for(size_t i=0;i+3<n;i++)if(!p[i]&&!p[i+1]&&p[i+2]==1){mask|=UINT32_C(1)<<(p[i+3]&31);i+=2;}
+    for(size_t i=0;i+3<n;i++)if(!p[i]&&!p[i+1]&&p[i+2]==1){
+        unsigned kind=p[i+3]&31;mask|=UINT32_C(1)<<kind;i+=2;
+        if(kind==1||kind==5)break;
+    }
     return mask;
 }
 static bool read_ue(const uint8_t *p,unsigned bits,unsigned *at,unsigned *value)

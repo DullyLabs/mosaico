@@ -1,3 +1,32 @@
+diff --git a/codec/decoder/core/inc/decoder_context.h b/codec/decoder/core/inc/decoder_context.h
+index fe82505..19b7d74 100644
+--- a/codec/decoder/core/inc/decoder_context.h
++++ b/codec/decoder/core/inc/decoder_context.h
+@@ -72,8 +72,8 @@ typedef struct SWels_Cabac_Element {
+ } SWelsCabacCtx, *PWelsCabacCtx;
+ 
+ typedef struct {
+-  uint64_t uiRange;
+-  uint64_t uiOffset;
++  uint32_t uiRange;
++  uint32_t uiOffset;
+   int32_t iBitsLeft;
+   uint8_t* pBuffStart;
+   uint8_t* pBuffCurr;
+diff --git a/codec/decoder/core/inc/picture.h b/codec/decoder/core/inc/picture.h
+index 745484f..c002798 100644
+--- a/codec/decoder/core/inc/picture.h
++++ b/codec/decoder/core/inc/picture.h
+@@ -52,6 +52,9 @@ struct SPicture {
+   /************************************payload data*********************************/
+   uint8_t*        pBuffer[4];             // pointer to the first allocated byte, basical offset of buffer, dimension:
+   uint8_t*        pData[4];               // pointer to picture planes respectively
++  uint8_t*        pStrip[3], *pSmall[3];
++  int32_t         iSmallStride[3];
++  bool            bWhole;
+   int32_t         iLinesize[4];// linesize of picture planes respectively used currently
+   int32_t         iPlanes;                        // How many planes are introduced due to color space format?
+ // picture information
 diff --git a/codec/decoder/core/inc/wels_const.h b/codec/decoder/core/inc/wels_const.h
 index 3dc949e..d192fba 100644
 --- a/codec/decoder/core/inc/wels_const.h
@@ -11,18 +40,539 @@ index 3dc949e..d192fba 100644
  #define MAX_BUFFERED_NUM 3 //mamixum stored number of AU|packet to prevent overwrite
  #define MAX_ACCESS_UNIT_CAPACITY 7077888 //Maximum AU size in bytes for level 5.2 for single frame
  #define MAX_MACROBLOCK_CAPACITY 5000 //Maximal legal MB capacity, 15000 bits is enough
+diff --git a/codec/decoder/core/src/cabac_decoder.cpp b/codec/decoder/core/src/cabac_decoder.cpp
+index 32be551..189c29c 100644
+--- a/codec/decoder/core/src/cabac_decoder.cpp
++++ b/codec/decoder/core/src/cabac_decoder.cpp
+@@ -30,7 +30,7 @@
+  *
+  *      cabac_decoder.cpp:      deals with cabac state transition and related functions
+  */
+-#include "cabac_decoder.h"
++#include "bins.h"
+ namespace WelsDec {
+ static const int16_t g_kMvdBinPos2Ctx [8] = {0, 1, 2, 3, 3, 3, 3, 3};
+ 
+@@ -78,10 +78,8 @@ int32_t InitCabacDecEngineFromBS (PWelsCabacDecEngine pDecEngine, PBitStringAux
+     return ERR_INFO_INVALID_ACCESS;
+   }
+   pDecEngine->uiOffset = ((pCurr[0] << 16) | (pCurr[1] << 8) | pCurr[2]);
+-  pDecEngine->uiOffset <<= 16;
+-  pDecEngine->uiOffset |= (pCurr[3] << 8) | pCurr[4];
+-  pDecEngine->iBitsLeft = 31;
+-  pDecEngine->pBuffCurr = pCurr + 5;
++  pDecEngine->iBitsLeft = 15;
++  pDecEngine->pBuffCurr = pCurr + 3;
+ 
+   pDecEngine->uiRange = WELS_CABAC_HALF;
+   pDecEngine->pBuffStart = pBsAux->pStartBuf;
+@@ -102,146 +100,22 @@ void RestoreCabacDecEngineToBS (PWelsCabacDecEngine pDecEngine, PBitStringAux pB
+ }
+ 
+ // ------------------- 3. actual decoding
+-int32_t Read32BitsCabac (PWelsCabacDecEngine pDecEngine, uint32_t& uiValue, int32_t& iNumBitsRead) {
+-  intX_t iLeftBytes = pDecEngine->pBuffEnd - pDecEngine->pBuffCurr;
+-  iNumBitsRead = 0;
+-  uiValue = 0;
+-  if (iLeftBytes <= 0) {
+-    return GENERATE_ERROR_NO (ERR_LEVEL_MB_DATA, ERR_CABAC_NO_BS_TO_READ);
+-  }
+-  switch (iLeftBytes) {
+-  case 3:
+-    uiValue = ((pDecEngine->pBuffCurr[0]) << 16 | (pDecEngine->pBuffCurr[1]) << 8 | (pDecEngine->pBuffCurr[2]));
+-    pDecEngine->pBuffCurr += 3;
+-    iNumBitsRead = 24;
+-    break;
+-  case 2:
+-    uiValue = ((pDecEngine->pBuffCurr[0]) << 8 | (pDecEngine->pBuffCurr[1]));
+-    pDecEngine->pBuffCurr += 2;
+-    iNumBitsRead = 16;
+-    break;
+-  case 1:
+-    uiValue = pDecEngine->pBuffCurr[0];
+-    pDecEngine->pBuffCurr += 1;
+-    iNumBitsRead = 8;
+-    break;
+-  default:
+-    uiValue = ((pDecEngine->pBuffCurr[0] << 24) | (pDecEngine->pBuffCurr[1]) << 16 | (pDecEngine->pBuffCurr[2]) << 8 |
+-               (pDecEngine->pBuffCurr[3]));
+-    pDecEngine->pBuffCurr += 4;
+-    iNumBitsRead = 32;
+-    break;
+-  }
+-  return ERR_NONE;
+-}
+-
+ int32_t DecodeBinCabac (PWelsCabacDecEngine pDecEngine, PWelsCabacCtx pBinCtx, uint32_t& uiBinVal) {
+-  int32_t iErrorInfo = ERR_NONE;
+-  uint32_t uiState = pBinCtx->uiState;
+-  uiBinVal = pBinCtx->uiMPS;
+-  uint64_t uiOffset = pDecEngine->uiOffset;
+-  uint64_t uiRange = pDecEngine->uiRange;
+-
+-  int32_t iRenorm = 1;
+-  uint32_t uiRangeLPS = g_kuiCabacRangeLps[uiState][ (uiRange >> 6) & 0x03];
+-  uiRange -= uiRangeLPS;
+-  if (uiOffset >= (uiRange << pDecEngine->iBitsLeft)) { //LPS
+-    uiOffset -= (uiRange << pDecEngine->iBitsLeft);
+-    uiBinVal ^= 0x0001;
+-    if (!uiState)
+-      pBinCtx->uiMPS ^= 0x01;
+-    pBinCtx->uiState = g_kuiStateTransTable[uiState][0];
+-    iRenorm = g_kRenormTable256[uiRangeLPS];
+-    uiRange = (uiRangeLPS << iRenorm);
+-  } else {  //MPS
+-    pBinCtx->uiState = g_kuiStateTransTable[uiState][1];
+-    if (uiRange >= WELS_CABAC_QUARTER) {
+-      pDecEngine->uiRange = uiRange;
+-      return ERR_NONE;
+-    } else {
+-      uiRange <<= 1;
+-    }
+-  }
+-  //Renorm
+-  pDecEngine->uiRange = uiRange;
+-  pDecEngine->iBitsLeft -= iRenorm;
+-  if (pDecEngine->iBitsLeft > 0) {
+-    pDecEngine->uiOffset = uiOffset;
+-    return ERR_NONE;
+-  }
+-  uint32_t uiVal = 0;
+-  int32_t iNumBitsRead = 0;
+-  iErrorInfo = Read32BitsCabac (pDecEngine, uiVal, iNumBitsRead);
+-  pDecEngine->uiOffset = (uiOffset << iNumBitsRead) | uiVal;
+-  pDecEngine->iBitsLeft += iNumBitsRead;
+-  if (iErrorInfo && pDecEngine->iBitsLeft < 0) {
+-    return iErrorInfo;
+-  }
+-  return ERR_NONE;
++  Bins sBins (pDecEngine);
++  uiBinVal = sBins.bin (pBinCtx);
++  return sBins.done();
+ }
+ 
+ int32_t DecodeBypassCabac (PWelsCabacDecEngine pDecEngine, uint32_t& uiBinVal) {
+-  int32_t iErrorInfo = ERR_NONE;
+-  int32_t iBitsLeft = pDecEngine->iBitsLeft;
+-  uint64_t uiOffset = pDecEngine->uiOffset;
+-  uint64_t uiRangeValue;
+-
+-
+-  if (iBitsLeft <= 0) {
+-    uint32_t uiVal = 0;
+-    int32_t iNumBitsRead = 0;
+-    iErrorInfo = Read32BitsCabac (pDecEngine, uiVal, iNumBitsRead);
+-    uiOffset = (uiOffset << iNumBitsRead) | uiVal;
+-    iBitsLeft = iNumBitsRead;
+-    if (iErrorInfo && iBitsLeft == 0) {
+-      return iErrorInfo;
+-    }
+-  }
+-  iBitsLeft--;
+-  uiRangeValue = (pDecEngine->uiRange << iBitsLeft);
+-  if (uiOffset >= uiRangeValue) {
+-    pDecEngine->iBitsLeft = iBitsLeft;
+-    pDecEngine->uiOffset = uiOffset - uiRangeValue;
+-    uiBinVal = 1;
+-    return ERR_NONE;
+-  }
+-  pDecEngine->iBitsLeft = iBitsLeft;
+-  pDecEngine->uiOffset = uiOffset;
+-  uiBinVal = 0;
+-  return ERR_NONE;
++  Bins sBins (pDecEngine);
++  uiBinVal = sBins.bypass();
++  return sBins.done();
+ }
+ 
+ int32_t DecodeTerminateCabac (PWelsCabacDecEngine pDecEngine, uint32_t& uiBinVal) {
+-  int32_t iErrorInfo = ERR_NONE;
+-  uint64_t uiRange = pDecEngine->uiRange - 2;
+-  uint64_t uiOffset = pDecEngine->uiOffset;
+-
+-  if (uiOffset >= (uiRange << pDecEngine->iBitsLeft)) {
+-    uiBinVal = 1;
+-  } else {
+-    uiBinVal = 0;
+-    // Renorm
+-    if (uiRange < WELS_CABAC_QUARTER) {
+-      int32_t iRenorm = g_kRenormTable256[uiRange];
+-      pDecEngine->uiRange = (uiRange << iRenorm);
+-      pDecEngine->iBitsLeft -= iRenorm;
+-      if (pDecEngine->iBitsLeft < 0) {
+-        uint32_t uiVal = 0;
+-        int32_t iNumBitsRead = 0;
+-        iErrorInfo = Read32BitsCabac (pDecEngine, uiVal, iNumBitsRead);
+-        pDecEngine->uiOffset = (pDecEngine->uiOffset << iNumBitsRead) | uiVal;
+-        pDecEngine->iBitsLeft += iNumBitsRead;
+-      }
+-      if (iErrorInfo && pDecEngine->iBitsLeft < 0) {
+-        return iErrorInfo;
+-      }
+-      return ERR_NONE;
+-    } else {
+-      pDecEngine->uiRange = uiRange;
+-      return ERR_NONE;
+-    }
+-  }
+-  return ERR_NONE;
++  Bins sBins (pDecEngine);
++  uiBinVal = sBins.terminate();
++  return sBins.done();
+ }
+ 
+ int32_t DecodeUnaryBinCabac (PWelsCabacDecEngine pDecEngine, PWelsCabacCtx pBinCtx, int32_t iCtxOffset,
+diff --git a/codec/decoder/core/src/decode_slice.cpp b/codec/decoder/core/src/decode_slice.cpp
+index b8e7c75..1c3878f 100644
+--- a/codec/decoder/core/src/decode_slice.cpp
++++ b/codec/decoder/core/src/decode_slice.cpp
+@@ -39,6 +39,7 @@
+  *****************************************************************************/
+ 
+ 
++#include "quarter.h"
+ #include "deblocking.h"
+ 
+ #include "decode_slice.h"
+@@ -116,7 +117,7 @@ int32_t WelsTargetSliceConstruction (PWelsDecoderContext pCtx) {
+       break;
+     }
+ 
+-    if (!pCtx->pParam->bParseOnly) { //for parse only, actual recon MB unnecessary
++    if (false) {
+       if (WelsTargetMbConstruction (pCtx)) {
+         WelsLog (& (pCtx->sLogCtx), WELS_LOG_WARNING,
+                  "WelsTargetSliceConstruction():::MB(%d, %d) construction error. pCurSlice_type:%d",
+@@ -163,7 +164,7 @@ int32_t WelsTargetSliceConstruction (PWelsDecoderContext pCtx) {
+   if (pCtx->pParam->bParseOnly) //for parse only, deblocking should not go on
+     return ERR_NONE;
+ 
+-  if (1 == pSliceHeader->uiDisableDeblockingFilterIdc
++  if (true
+       || pCtx->pCurDqLayer->sLayerInfo.sSliceInLayer.iTotalMbInCurSlice <= 0) {
+     return ERR_NONE;//NO_SUPPORTED_FILTER_IDX
+   } else {
+@@ -1592,7 +1593,10 @@ int32_t WelsDecodeSlice (PWelsDecoderContext pCtx, bool bFirstSliceInLayer, PNal
+ 
+     pCurDqLayer->pSliceIdc[iNextMbXyIndex] = iSliceIdc;
+     pCtx->bMbRefConcealed = false;
++    QuarterRow (pCtx);
+     iRet = pDecMbFunc (pCtx,  pNalCur, uiEosFlag);
++    if (iRet == ERR_NONE)
++      iRet = QuarterBlock (pCtx);
+     pCurDqLayer->pMbRefConcealedFlag[iNextMbXyIndex] = pCtx->bMbRefConcealed;
+     if (iRet != ERR_NONE) {
+       return iRet;
 diff --git a/codec/decoder/core/src/decoder.cpp b/codec/decoder/core/src/decoder.cpp
-index e3f14b8..1b97561 100644
+index e3f14b8..bb4cd45 100644
 --- a/codec/decoder/core/src/decoder.cpp
 +++ b/codec/decoder/core/src/decoder.cpp
 @@ -477,6 +477,7 @@ int32_t WelsRequestMem (PWelsDecoderContext pCtx, const int32_t kiMbWidth, const
    // get picture queue size currently
    iPicQueueSize = GetTargetRefListSize (pCtx);  // adaptive size of picture queue, = (pSps->iNumRefFrames x 2)
    pCtx->iPicQueueNumber = iPicQueueSize;
-+  iPicQueueSize = 2; // oft_video.cpp sends an IDR and at most one P after it, whatever the stream declares
++  iPicQueueSize = WELS_MAX (iPicQueueSize - 1, 2);
    if (pCtx->pPicBuff != NULL
        && pCtx->pPicBuff->iCapacity ==
        iPicQueueSize) // comparing current picture queue size requested and previous allocation picture queue
+diff --git a/codec/decoder/core/src/decoder_core.cpp b/codec/decoder/core/src/decoder_core.cpp
+index dd5d588..e102088 100644
+--- a/codec/decoder/core/src/decoder_core.cpp
++++ b/codec/decoder/core/src/decoder_core.cpp
+@@ -42,6 +42,7 @@
+ #include "decode_mb_aux.h"
+ #include "memory_align.h"
+ #include "error_concealment.h"
++#include "quarter.h"
+ 
+ namespace WelsDec {
+ static inline int32_t DecodeFrameConstruction (PWelsDecoderContext pCtx, uint8_t** ppDst, SBufferInfo* pDstInfo) {
+@@ -207,19 +208,19 @@ static inline int32_t DecodeFrameConstruction (PWelsDecoderContext pCtx, uint8_t
+ 
+   //////output:::normal path
+   pDstInfo->uiOutYuvTimeStamp = pPic->uiTimeStamp;
+-  ppDst[0]      = pPic->pData[0];
+-  ppDst[1]      = pPic->pData[1];
+-  ppDst[2]      = pPic->pData[2];
++  ppDst[0]      = pPic->pSmall[0];
++  ppDst[1]      = pPic->pSmall[1];
++  ppDst[2]      = pPic->pSmall[2];
+ 
+   pDstInfo->UsrData.sSystemBuffer.iFormat = videoFormatI420;
+ 
+-  pDstInfo->UsrData.sSystemBuffer.iWidth = kiActualWidth;
+-  pDstInfo->UsrData.sSystemBuffer.iHeight = kiActualHeight;
+-  pDstInfo->UsrData.sSystemBuffer.iStride[0] = pPic->iLinesize[0];
+-  pDstInfo->UsrData.sSystemBuffer.iStride[1] = pPic->iLinesize[1];
+-  ppDst[0] = ppDst[0] + pCtx->sFrameCrop.iTopOffset * 2 * pPic->iLinesize[0] + pCtx->sFrameCrop.iLeftOffset * 2;
+-  ppDst[1] = ppDst[1] + pCtx->sFrameCrop.iTopOffset  * pPic->iLinesize[1] + pCtx->sFrameCrop.iLeftOffset;
+-  ppDst[2] = ppDst[2] + pCtx->sFrameCrop.iTopOffset  * pPic->iLinesize[1] + pCtx->sFrameCrop.iLeftOffset;
++  pDstInfo->UsrData.sSystemBuffer.iWidth = kiActualWidth >> 2;
++  pDstInfo->UsrData.sSystemBuffer.iHeight = kiActualHeight >> 2;
++  pDstInfo->UsrData.sSystemBuffer.iStride[0] = pPic->iSmallStride[0];
++  pDstInfo->UsrData.sSystemBuffer.iStride[1] = pPic->iSmallStride[1];
++  ppDst[0] += pCtx->sFrameCrop.iTopOffset / 2 * pPic->iSmallStride[0] + pCtx->sFrameCrop.iLeftOffset / 2;
++  ppDst[1] += pCtx->sFrameCrop.iTopOffset / 4 * pPic->iSmallStride[1] + pCtx->sFrameCrop.iLeftOffset / 4;
++  ppDst[2] += pCtx->sFrameCrop.iTopOffset / 4 * pPic->iSmallStride[1] + pCtx->sFrameCrop.iLeftOffset / 4;
+   for (int i = 0; i < 3; ++i) {
+     pDstInfo->pDst[i] = ppDst[i];
+   }
+@@ -1552,8 +1553,7 @@ int32_t InitialDqLayersContext (PWelsDecoderContext pCtx, const int32_t kiMaxWid
+     pCtx->sMb.pNzcRs[i] = (int8_t (*)[24])pMa->WelsMallocz (pCtx->sMb.iMbWidth * pCtx->sMb.iMbHeight * sizeof (
+                             int8_t) * 24,
+                           "pCtx->sMb.pNzcRs[]");
+-    pCtx->sMb.pScaledTCoeff[i] = (int16_t (*)[MB_COEFF_LIST_SIZE])pMa->WelsMallocz (pCtx->sMb.iMbWidth *
+-                                 pCtx->sMb.iMbHeight *
++    pCtx->sMb.pScaledTCoeff[i] = (int16_t (*)[MB_COEFF_LIST_SIZE])pMa->WelsMallocz (
+                                  sizeof (int16_t) * MB_COEFF_LIST_SIZE, "pCtx->sMb.pScaledTCoeff[]");
+     pCtx->sMb.pIntraPredMode[i] = (int8_t (*)[8])pMa->WelsMallocz (pCtx->sMb.iMbWidth * pCtx->sMb.iMbHeight * sizeof (
+                                     int8_t) * 8,
+@@ -2851,9 +2851,7 @@ int32_t DecodeCurrentAccessUnit (PWelsDecoderContext pCtx, uint8_t** ppDst, SBuf
+             }
+           }
+           if (!pCtx->pParam->bParseOnly)
+-            ExpandReferencingPicture (pCtx->pDec->pData, pCtx->pDec->iWidthInPixel, pCtx->pDec->iHeightInPixel,
+-                                      pCtx->pDec->iLinesize,
+-                                      pCtx->sExpandPicFunc.pfExpandLumaPicture, pCtx->sExpandPicFunc.pfExpandChromaPicture);
++            QuarterExpand (pCtx->pDec);
+         }
+       } else if (iThreadCount > 1) {
+         SET_EVENT (&pThreadCtx->sImageReady);
+diff --git a/codec/decoder/core/src/parse_mb_syn_cabac.cpp b/codec/decoder/core/src/parse_mb_syn_cabac.cpp
+index 177a5e8..52d8aae 100644
+--- a/codec/decoder/core/src/parse_mb_syn_cabac.cpp
++++ b/codec/decoder/core/src/parse_mb_syn_cabac.cpp
+@@ -30,6 +30,7 @@
+  *
+  *      parse_mb_syn_cabac.cpp: cabac parse for syntax elements
+  */
++#include "bins.h"
+ #include "parse_mb_syn_cabac.h"
+ #include "decode_slice.h"
+ #include "mv_pred.h"
+@@ -1316,189 +1317,7 @@ int32_t ParseCbfInfoCabac (PWelsNeighAvail pNeighAvail, uint8_t* pNzcCache, int3
+   return ERR_NONE;
+ }
+ 
+-int32_t ParseSignificantMapCabac (int32_t* pSignificantMap, int32_t iResProperty, PWelsDecoderContext pCtx,
+-                                  uint32_t& uiCoeffNum) {
+-  uint32_t uiCode;
+-
+-  PWelsCabacCtx pMapCtx  = pCtx->pCabacCtx + (iResProperty == LUMA_DC_AC_8 ? NEW_CTX_OFFSET_MAP_8x8 : NEW_CTX_OFFSET_MAP)
+-                           + g_kBlockCat2CtxOffsetMap [iResProperty];
+-  PWelsCabacCtx pLastCtx = pCtx->pCabacCtx + (iResProperty == LUMA_DC_AC_8 ? NEW_CTX_OFFSET_LAST_8x8 :
+-                           NEW_CTX_OFFSET_LAST) + g_kBlockCat2CtxOffsetLast[iResProperty];
+-
+-
+-  int32_t i;
+-  uiCoeffNum = 0;
+-  int32_t i0 = 0;
+-  int32_t i1 = g_kMaxPos[iResProperty];
+-
+-  int32_t iCtx;
+-
+-  for (i = i0; i < i1; ++i) {
+-    iCtx = (iResProperty == LUMA_DC_AC_8 ? g_kuiIdx2CtxSignificantCoeffFlag8x8[i] : i);
+-    //read significant
+-    WELS_READ_VERIFY (DecodeBinCabac (pCtx->pCabacDecEngine, pMapCtx + iCtx, uiCode));
+-    if (uiCode) {
+-      * (pSignificantMap++) = 1;
+-      ++ uiCoeffNum;
+-      //read last significant
+-      iCtx = (iResProperty == LUMA_DC_AC_8 ? g_kuiIdx2CtxLastSignificantCoeffFlag8x8[i] : i);
+-      WELS_READ_VERIFY (DecodeBinCabac (pCtx->pCabacDecEngine, pLastCtx + iCtx, uiCode));
+-      if (uiCode) {
+-        memset (pSignificantMap, 0, (i1 - i) * sizeof (int32_t));
+-        return ERR_NONE;
+-      }
+-    } else
+-      * (pSignificantMap++) = 0;
+-  }
+-
+-  //deal with last pSignificantMap if no data
+-  //if(i < i1+1)
+-  {
+-    *pSignificantMap = 1;
+-    ++uiCoeffNum;
+-  }
+-
+-  return ERR_NONE;
+-}
+-
+-int32_t ParseSignificantCoeffCabac (int32_t* pSignificant, int32_t iResProperty, PWelsDecoderContext pCtx) {
+-  uint32_t uiCode;
+-  PWelsCabacCtx pOneCtx = pCtx->pCabacCtx + (iResProperty == LUMA_DC_AC_8 ? NEW_CTX_OFFSET_ONE_8x8 : NEW_CTX_OFFSET_ONE) +
+-                          g_kBlockCat2CtxOffsetOne[iResProperty];
+-  PWelsCabacCtx pAbsCtx = pCtx->pCabacCtx + (iResProperty == LUMA_DC_AC_8 ? NEW_CTX_OFFSET_ABS_8x8 : NEW_CTX_OFFSET_ABS) +
+-                          g_kBlockCat2CtxOffsetAbs[iResProperty];
+-
+-  const int16_t iMaxType = g_kMaxC2[iResProperty];
+-  int32_t i = g_kMaxPos[iResProperty];
+-  int32_t* pCoff = pSignificant + i;
+-  int32_t c1 = 1;
+-  int32_t c2 = 0;
+-  for (; i >= 0; --i) {
+-    if (*pCoff != 0) {
+-      WELS_READ_VERIFY (DecodeBinCabac (pCtx->pCabacDecEngine, pOneCtx + c1, uiCode));
+-      *pCoff += uiCode;
+-      if (*pCoff == 2) {
+-        WELS_READ_VERIFY (DecodeUEGLevelCabac (pCtx->pCabacDecEngine, pAbsCtx + c2, uiCode));
+-        *pCoff += uiCode;
+-        ++c2;
+-        c2 = WELS_MIN (c2, iMaxType);
+-        c1 = 0;
+-      } else if (c1) {
+-        ++c1;
+-        c1 = WELS_MIN (c1, 4);
+-      }
+-      WELS_READ_VERIFY (DecodeBypassCabac (pCtx->pCabacDecEngine, uiCode));
+-      if (uiCode)
+-        *pCoff = - *pCoff;
+-    }
+-    pCoff--;
+-  }
+-  return ERR_NONE;
+-}
+-
+-int32_t ParseResidualBlockCabac8x8 (PWelsNeighAvail pNeighAvail, uint8_t* pNonZeroCountCache, SBitStringAux* pBsAux,
+-                                    int32_t iIndex, int32_t iMaxNumCoeff, const uint8_t* pScanTable, int32_t iResProperty,
+-                                    short* sTCoeff, /*int mb_mode*/ uint8_t uiQp, PWelsDecoderContext pCtx) {
+-  uint32_t uiTotalCoeffNum = 0;
+-  uint32_t uiCbpBit;
+-  int32_t pSignificantMap[64] = {0};
+-
+-  int32_t iMbResProperty = 0;
+-  GetMbResProperty (&iMbResProperty, &iResProperty, false);
+-  const uint16_t* pDeQuantMul = (pCtx->bUseScalingList) ? pCtx->pDequant_coeff8x8[iMbResProperty - 6][uiQp] :
+-                                g_kuiDequantCoeff8x8[uiQp];
+-
+-  uiCbpBit = 1; // for 8x8, MaxNumCoeff == 64 && uiCbpBit == 1
+-  if (uiCbpBit) { //has coeff
+-    WELS_READ_VERIFY (ParseSignificantMapCabac (pSignificantMap, iResProperty, pCtx, uiTotalCoeffNum));
+-    WELS_READ_VERIFY (ParseSignificantCoeffCabac (pSignificantMap, iResProperty, pCtx));
+-  }
+-
+-  pNonZeroCountCache[g_kCacheNzcScanIdx[iIndex]] =
+-    pNonZeroCountCache[g_kCacheNzcScanIdx[iIndex + 1]] =
+-      pNonZeroCountCache[g_kCacheNzcScanIdx[iIndex + 2]] =
+-        pNonZeroCountCache[g_kCacheNzcScanIdx[iIndex + 3]] = (uint8_t)uiTotalCoeffNum;
+-  if (uiTotalCoeffNum == 0) {
+-    return ERR_NONE;
+-  }
+-  int32_t j = 0, i;
+-  if (iResProperty == LUMA_DC_AC_8) {
+-    do {
+-      if (pSignificantMap[j] != 0) {
+-        i = pScanTable[ j ];
+-        sTCoeff[i] = uiQp >= 36 ? ((pSignificantMap[j] * pDeQuantMul[i]) * (1 << (uiQp / 6 - 6))) : ((
+-                       pSignificantMap[j] * pDeQuantMul[i] + (1 << (5 - uiQp / 6))) >> (6 - uiQp / 6));
+-      }
+-      ++j;
+-    } while (j < 64);
+-  }
+-
+-  return ERR_NONE;
+-}
+-
+-int32_t ParseResidualBlockCabac (PWelsNeighAvail pNeighAvail, uint8_t* pNonZeroCountCache, SBitStringAux* pBsAux,
+-                                 int32_t iIndex, int32_t iMaxNumCoeff,
+-                                 const uint8_t* pScanTable, int32_t iResProperty, short* sTCoeff, /*int mb_mode*/ uint8_t uiQp,
+-                                 PWelsDecoderContext pCtx) {
+-  int32_t iCurNzCacheIdx;
+-  uint32_t uiTotalCoeffNum = 0;
+-  uint32_t uiCbpBit;
+-  int32_t pSignificantMap[16] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+-
+-  int32_t iMbResProperty = 0;
+-  GetMbResProperty (&iMbResProperty, &iResProperty, false);
+-  const uint16_t* pDeQuantMul = (pCtx->bUseScalingList) ? pCtx->pDequant_coeff4x4[iMbResProperty][uiQp] :
+-                                g_kuiDequantCoeff[uiQp];
+-
+-  WELS_READ_VERIFY (ParseCbfInfoCabac (pNeighAvail, pNonZeroCountCache, iIndex, iResProperty, pCtx, uiCbpBit));
+-  if (uiCbpBit) { //has coeff
+-    WELS_READ_VERIFY (ParseSignificantMapCabac (pSignificantMap, iResProperty, pCtx, uiTotalCoeffNum));
+-    WELS_READ_VERIFY (ParseSignificantCoeffCabac (pSignificantMap, iResProperty, pCtx));
+-  }
+-
+-  iCurNzCacheIdx = g_kCacheNzcScanIdx[iIndex];
+-  pNonZeroCountCache[iCurNzCacheIdx] = (uint8_t)uiTotalCoeffNum;
+-  if (uiTotalCoeffNum == 0) {
+-    return ERR_NONE;
+-  }
+-  int32_t j = 0;
+-  if (iResProperty == I16_LUMA_DC) {
+-    do {
+-      sTCoeff[pScanTable[j]] = pSignificantMap[j];
+-      ++j;
+-    } while (j < 16);
+-    WelsLumaDcDequantIdct (sTCoeff, uiQp, pCtx);
+-  } else if (iResProperty == CHROMA_DC_U || iResProperty == CHROMA_DC_V) {
+-    do {
+-      sTCoeff[pScanTable[j]] = pSignificantMap[j];
+-      ++j;
+-    } while (j < 4);
+-    //iHadamard2x2
+-    WelsChromaDcIdct (sTCoeff);
+-    //scaling
+-    if (!pCtx->bUseScalingList) {
+-      for (j = 0; j < 4; ++j) {
+-        sTCoeff[pScanTable[j]] = (int16_t) ((int64_t)sTCoeff[pScanTable[j]] * (int64_t)pDeQuantMul[0] >> 1);
+-      }
+-    } else { //with scaling list
+-      for (j = 0; j < 4; ++j) {
+-        sTCoeff[pScanTable[j]] = (int16_t) ((int64_t)sTCoeff[pScanTable[j]] * (int64_t)pDeQuantMul[0] >> 5);
+-      }
+-    }
+-  } else { //luma ac, chroma ac
+-    do {
+-      if (pSignificantMap[j] != 0) {
+-        if (!pCtx->bUseScalingList) {
+-          sTCoeff[pScanTable[j]] = pSignificantMap[j] * pDeQuantMul[pScanTable[j] & 0x07];
+-        } else {
+-          sTCoeff[pScanTable[j]] = (int16_t) (((int64_t)pSignificantMap[j] * (int64_t)pDeQuantMul[pScanTable[j]] + 8) >> 4);
+-        }
+-      }
+-      ++j;
+-    } while (j < 16);
+-  }
+-  return ERR_NONE;
+-}
++#include "residual.h"
+ 
+ int32_t ParseIPCMInfoCabac (PWelsDecoderContext pCtx) {
+   int32_t i;
+diff --git a/codec/decoder/core/src/pic_queue.cpp b/codec/decoder/core/src/pic_queue.cpp
+index ef44846..e129db7 100644
+--- a/codec/decoder/core/src/pic_queue.cpp
++++ b/codec/decoder/core/src/pic_queue.cpp
+@@ -41,6 +41,7 @@
+ #include "decoder_context.h"
+ #include "codec_def.h"
+ #include "memory_align.h"
++#include "quarter.h"
+ 
+ namespace WelsDec {
+ 
+@@ -89,18 +90,7 @@ PPicture AllocPicture (PWelsDecoderContext pCtx, const int32_t kiPicWidth, const
+     pPic->iLinesize[0] = iPicWidth;
+     pPic->iLinesize[1] = pPic->iLinesize[2] = iPicChromaWidth;
+   } else {
+-    pPic->pBuffer[0] = static_cast<uint8_t*> (pMa->WelsMallocz (iLumaSize /* luma */
+-                       + (iChromaSize << 1) /* Cb,Cr */, "_pic->buffer[0]"));
+-    WELS_VERIFY_RETURN_PROC_IF (NULL, NULL == pPic->pBuffer[0], FreePicture (pPic, pMa));
+-
+-    memset (pPic->pBuffer[0], 128, (iLumaSize + (iChromaSize << 1)));
+-    pPic->iLinesize[0] = iPicWidth;
+-    pPic->iLinesize[1] = pPic->iLinesize[2] = iPicChromaWidth;
+-    pPic->pBuffer[1]   = pPic->pBuffer[0] + iLumaSize;
+-    pPic->pBuffer[2]   = pPic->pBuffer[1] + iChromaSize;
+-    pPic->pData[0]     = pPic->pBuffer[0] + (1 + pPic->iLinesize[0]) * PADDING_LENGTH;
+-    pPic->pData[1]     = pPic->pBuffer[1] + /*WELS_ALIGN*/ (((1 + pPic->iLinesize[1]) * PADDING_LENGTH) >> 1);
+-    pPic->pData[2]     = pPic->pBuffer[2] + /*WELS_ALIGN*/ (((1 + pPic->iLinesize[2]) * PADDING_LENGTH) >> 1);
++    WELS_VERIFY_RETURN_PROC_IF (NULL, !QuarterAlloc (pCtx, pPic, kiPicWidth, kiPicHeight), FreePicture (pPic, pMa));
+   }
+   pPic->iPlanes        = 3;    // yv12 in default
+   pPic->iWidthInPixel  = kiPicWidth;
 diff --git a/codec/decoder/plus/src/welsDecoderExt.cpp b/codec/decoder/plus/src/welsDecoderExt.cpp
 index 08f2a27..5f4b9d2 100644
 --- a/codec/decoder/plus/src/welsDecoderExt.cpp

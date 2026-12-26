@@ -32,7 +32,7 @@ On the camera, set Settings > Wireless Connection > Wi-Fi Frequency to 2.4 GHz, 
 - Joystick: put a finger anywhere on it and drag; further is faster, and letting go stops. Or pick Tilting in Settings: hold the disc for a second, then tilt the Mosaico to aim.
 - Three bars: photo or video, zoom, exposure, size, frame rate, color, warmth, focus, photo timer, gimbal mode and speed, center, turn around. The camera remembers what you set, D-Log M included.
 - Portrait or landscape is the camera's own choice, by turning its screen. The sizes and zoom follow it.
-- The picture is a picture or two a second, for framing.
+- The picture is soft so that it comes more often: it is for framing.
 
 ## Your home
 

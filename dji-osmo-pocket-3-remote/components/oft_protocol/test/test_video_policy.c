@@ -18,37 +18,32 @@ static void test_image_backoff_is_bounded(void)
     TEST_ASSERT_EQUAL_UINT(8000000,oft_video_request_gap_us(2));TEST_ASSERT_EQUAL_UINT(30000000,oft_video_request_gap_us(UINT32_MAX));
 }
 
-static void test_burst_requires_contiguous_prefix(void)
+static void test_only_an_unbroken_run_is_decoded(void)
 {
-    bool sync=true;unsigned remaining=3;
-    TEST_ASSERT_FALSE(oft_video_admit(false,false,9,3,&sync,&remaining));TEST_ASSERT_EQUAL_UINT(3,remaining);
-    for(unsigned i=0;i<3;i++)TEST_ASSERT_TRUE(oft_video_admit(false,true,0,3,&sync,&remaining));
-    TEST_ASSERT_FALSE(oft_video_admit(false,true,0,3,&sync,&remaining));
-    remaining=3;sync=false;TEST_ASSERT_FALSE(oft_video_admit(false,true,0,3,&sync,&remaining));
-    sync=true;TEST_ASSERT_FALSE(oft_video_admit(false,true,1,3,&sync,&remaining));TEST_ASSERT_FALSE(sync);
-    TEST_ASSERT_TRUE(oft_video_admit(true,true,2,3,&sync,&remaining));
-    TEST_ASSERT_EQUAL_UINT(3,oft_video_predicted_prefix(3,400,200,20,1600));
-    TEST_ASSERT_EQUAL_UINT(2,oft_video_predicted_prefix(3,900,300,20,1600));
-    TEST_ASSERT_EQUAL_UINT(1,oft_video_predicted_prefix(3,1100,400,20,1600));
-    TEST_ASSERT_EQUAL_UINT(0,oft_video_predicted_prefix(3,1550,400,20,1600));
-    TEST_ASSERT_EQUAL_UINT(0,oft_video_predicted_prefix(0,400,200,20,1600));
-    TEST_ASSERT_EQUAL_UINT(2,oft_video_predicted_prefix(3,0,0,0,1600));
-    TEST_ASSERT_EQUAL_UINT(5,oft_video_predicted_prefix(6,600,160,20,1600));
-    TEST_ASSERT_EQUAL_UINT(6,oft_video_predicted_prefix(6,400,100,20,1600));
-    TEST_ASSERT_EQUAL_UINT(2,oft_video_predicted_prefix(6,900,300,20,1600));
-    TEST_ASSERT_EQUAL_UINT(0,oft_video_predicted_prefix(3,UINT32_MAX,UINT32_MAX,20,1600));
+    bool sync=false;
+    TEST_ASSERT_FALSE(oft_video_admit(false,true,0,&sync));TEST_ASSERT_TRUE(oft_video_admit(true,true,2,&sync));
+    sync=true;
+    for(unsigned i=0;i<100;i++)TEST_ASSERT_TRUE(oft_video_admit(false,true,0,&sync));
+    TEST_ASSERT_TRUE(oft_video_admit(false,true,2,&sync));
+    TEST_ASSERT_FALSE(oft_video_admit(false,false,9,&sync));TEST_ASSERT_TRUE(sync);
+    TEST_ASSERT_FALSE(oft_video_admit(false,true,1,&sync));TEST_ASSERT_FALSE(sync);
+    TEST_ASSERT_FALSE(oft_video_admit(false,true,0,&sync));
 }
 
-static void test_fresh_picture_budget(void)
+static void test_a_lost_idr_is_asked_for_again(void)
 {
-    TEST_ASSERT_EQUAL_UINT(0,oft_video_predicted_prefix(1,757,253,20,900));
-    TEST_ASSERT_EQUAL_UINT(1,oft_video_predicted_prefix(1,600,160,20,900));
-    TEST_ASSERT_EQUAL_UINT(0,oft_video_predicted_prefix(1,1000,100,20,900));
-    TEST_ASSERT_TRUE(oft_video_prediction_timely(1000000,1650000,250,900));
-    TEST_ASSERT_FALSE(oft_video_prediction_timely(1000000,1650001,250,900));
-    TEST_ASSERT_FALSE(oft_video_prediction_timely(1000000,999999,0,900));
-    TEST_ASSERT_FALSE(oft_video_prediction_timely(1000000,1000000,UINT32_MAX,900));
-    TEST_ASSERT_EQUAL_UINT(3,oft_video_predicted_prefix(3,600,160,20,1600));
+    TEST_ASSERT_FALSE(oft_video_ask_again(799999,0,true));TEST_ASSERT_TRUE(oft_video_ask_again(800000,0,true));
+    TEST_ASSERT_FALSE(oft_video_ask_again(1599999,1,true));TEST_ASSERT_TRUE(oft_video_ask_again(1600000,1,true));
+    TEST_ASSERT_TRUE(oft_video_ask_again(3200000,2,true));TEST_ASSERT_FALSE(oft_video_ask_again(9000000,3,true));
+    TEST_ASSERT_FALSE(oft_video_ask_again(8000000,0,false));TEST_ASSERT_TRUE(oft_video_ask_again(8000001,0,false));
+    TEST_ASSERT_FALSE(oft_video_ask_again(9000000,1,false));
+}
+
+static void test_frame_numbers_wrap(void)
+{
+    TEST_ASSERT_TRUE(oft_video_follows(7,7));TEST_ASSERT_FALSE(oft_video_follows(8,7));
+    TEST_ASSERT_TRUE(oft_video_follows(0,16));TEST_ASSERT_TRUE(oft_video_follows(0,65536));
+    TEST_ASSERT_FALSE(oft_video_follows(0,8));TEST_ASSERT_FALSE(oft_video_follows(0,17));TEST_ASSERT_FALSE(oft_video_follows(1,16));
 }
 
 static void test_picture_keeps_its_shape(void)
@@ -60,4 +55,4 @@ static void test_picture_keeps_its_shape(void)
 }
 
 void oft_video_policy_selftests(void)
-{RUN_TEST(test_video_latency_budget);RUN_TEST(test_image_backoff_is_bounded);RUN_TEST(test_burst_requires_contiguous_prefix);RUN_TEST(test_fresh_picture_budget);RUN_TEST(test_picture_keeps_its_shape);}
+{RUN_TEST(test_video_latency_budget);RUN_TEST(test_image_backoff_is_bounded);RUN_TEST(test_only_an_unbroken_run_is_decoded);RUN_TEST(test_a_lost_idr_is_asked_for_again);RUN_TEST(test_frame_numbers_wrap);RUN_TEST(test_picture_keeps_its_shape);}

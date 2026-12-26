@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """A pretend Pocket 3 for Espressif's emulator: pairs over Bluetooth, hands over its hotspot, then streams as the real one does.
 
-./fake_pocket.py BLUETOOTH-PORT CLIP.h264... [--one-idr] [--refuse-second]   needs Google's bumble. The emulator needs the options in OPTIONS, and prints go to stdout.
-A clip is an IDR and the P picture after it, and SIGUSR1 turns to the next. --one-idr gives no IDR after the first, as some say the real one does; --refuse-second answers the second request with E1."""
+./fake_pocket.py BLUETOOTH-PORT CLIP.h264... [--one-idr] [--refuse-second] [--lose-two]   needs Google's bumble. The emulator needs the options in OPTIONS, and prints go to stdout.
+A clip is an IDR and the P pictures after it, and SIGUSR1 turns to the next. --one-idr gives no IDR after the first, as some say the real one does; --refuse-second answers the second request with E1, and --lose-two loses the start of the IDRs for the fourth and fifth."""
 import asyncio, itertools, re, signal, struct, sys
 from pathlib import Path
 
@@ -35,11 +35,11 @@ def frames(data):
 # MARK: - The hotspot's side
 
 class Camera(asyncio.DatagramProtocol):
-    def __init__(self, clips, one_idr, refuse_second):
-        self.clips, self.one_idr, self.refuse_second = [], one_idr, refuse_second
+    def __init__(self, clips, one_idr, refuse_second, lose_two):
+        self.clips, self.one_idr, self.refuse_second, self.lose_two = [], one_idr, refuse_second, lose_two
         for clip in clips:
-            sps, pps, idr, predicted = [b"\0\0\0\1" + n for n in re.split(rb"\0\0\0?\x01", Path(clip).read_bytes())[1:]]
-            self.clips.append((sps + pps, idr, predicted))
+            sps, pps, *pictures = [b"\0\0\0\1" + n for n in re.split(rb"\0\0\0?\x01", Path(clip).read_bytes())[1:]]
+            self.clips.append((sps + pps, pictures))
         self.session = self.streaming = None
         self.asked = []
 
@@ -59,16 +59,17 @@ class Camera(asyncio.DatagramProtocol):
         self.send(3, bytes(12) + frame(sender, self.number if number is None else number, flags, group, command, payload), self.told)
 
     async def stream(self):
-        """30 pictures a second, an IDR for each request, and the parameter sets by themselves every 1.5 s or when they change. The remote decodes one P after an IDR, so all are the same one."""
-        sent = None
+        """30 pictures a second, an IDR for each request, and the parameter sets by themselves every 1.5 s or when they change. With the clip over, it stands still until the next request."""
+        sent, at = None, 0
         for number in itertools.count():
-            parameters, idr, predicted = self.clips[0]
+            parameters, pictures = self.clips[0]
+            if self.idr_due: at = 0
             if number % 45 == 0 or parameters != sent: self.show(parameters)
-            self.show(idr if self.idr_due else predicted)
-            self.idr_due, sent = False, parameters
+            if at < len(pictures): self.show(pictures[at], lost=self.lose_two and at == 0 and len(self.asked) in (4, 5))
+            self.idr_due, sent, at = False, parameters, at + 1
             await asyncio.sleep(1 / 30)
 
-    def show(self, picture):
+    def show(self, picture, lost=False):
         """One picture, cut up as the camera does."""
         data = b"\0\0\1\xff" + struct.pack("<II", len(picture), 0) + struct.pack("<I", 0) + picture
         parts = [data[i:i + FRAGMENT] for i in range(0, len(data), FRAGMENT)]
@@ -76,6 +77,7 @@ class Camera(asyncio.DatagramProtocol):
             group = parts[first:first + 63]
             for i, part in enumerate(group):
                 self.shown += 8
+                if lost and first == i == 0: continue
                 self.send(2, bytes(8) + bytes([self.group, len(group) | (i & 1) << 7, i >> 1, 0]) + part, self.shown)
             self.group = self.group + 1 & 255
 
@@ -141,7 +143,7 @@ async def main():
 
     loop, link = asyncio.get_running_loop(), LocalLink()
     clips = [word for word in sys.argv[2:] if not word.startswith("--")]
-    _, camera = await loop.create_datagram_endpoint(lambda: Camera(clips, "--one-idr" in sys.argv, "--refuse-second" in sys.argv), ("127.0.0.1", UDP_PORT))
+    _, camera = await loop.create_datagram_endpoint(lambda: Camera(clips, "--one-idr" in sys.argv, "--refuse-second" in sys.argv, "--lose-two" in sys.argv), ("127.0.0.1", UDP_PORT))
     loop.add_signal_handler(signal.SIGUSR1, camera.next_clip)
     wire = await open_transport(f"tcp-server:127.0.0.1:{sys.argv[1]}")
     remote = Controller("remote", host_source=wire.source, host_sink=wire.sink, link=link, public_address="00:11:22:33:44:55")

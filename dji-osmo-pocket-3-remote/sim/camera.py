@@ -64,14 +64,19 @@ def psram(text): return sum(int(size) << 10 for size in re.findall(rb"Adding poo
 
 def main():
     board.build_flash(app=1)
-    with session("--refuse-second") as (remote, pocket):
-        board.check("a landscape picture reaches the screen", logged("picture 1 idr=1 1280x720") and shown(remote, "1-landscape", 352))
-        board.check("a refused request is asked again", bool(logged(r"request refused \(E1\); asking again in 4 s") and logged("idr=1 1280x720")))
-        board.check("the picture after an IDR is decoded too", bool(logged("idr=0 1280x720")))
+    with session("--refuse-second", "--lose-two") as (remote, pocket):
+        board.check("a landscape picture reaches the screen", logged("picture 1 idr=1 320x180") and shown(remote, "1-landscape", 352))
+        idr = r"I \((\d+)\) oft_video: picture \d+ idr=1 320x180"
+        before = logged(r"request refused \(E1\); asking again in 4 s") and logged(idr)
+        board.check("a refused request is asked again", bool(before))
+        after = before and logged(idr)
+        gap = int(after[1]) - int(before[1]) if after else None
+        board.check(f"two lost IDRs in a row are soon made up for: {gap} ms", bool(after) and 3000 < gap < 7000)
+        board.check("more than 5 pictures come a second", bool(logged(r"rate fps_x10=(\d{3}|[5-9]\d) ")))
         pocket.send_signal(signal.SIGUSR1)
-        board.check("a portrait picture keeps its shape", logged("idr=0 720x1280") and shown(remote, "2-portrait", 111))
+        board.check("a portrait picture keeps its shape", logged("idr=1 180x320") and shown(remote, "2-portrait", 111))
         pocket.send_signal(signal.SIGUSR1)
-        board.check("and back to landscape", logged("idr=0 1280x720") and shown(remote, "3-landscape-again", 352))
+        board.check("and back to landscape", logged("idr=1 320x180") and shown(remote, "3-landscape-again", 352))
     first = board.log.read_bytes()
     again_if_the_emulator_failed(first)
     with session("--one-idr") as (remote, _):

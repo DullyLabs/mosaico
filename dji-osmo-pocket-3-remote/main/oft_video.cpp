@@ -17,23 +17,23 @@ extern "C" {
 #include <cstdio>
 #include <cstring>
 
-static constexpr size_t AU_CAP=262144,QUEUED_CAP=256*1024;
-static constexpr unsigned DW=OFT_VIDEO_WIDTH,DH=OFT_VIDEO_HEIGHT,RGB_BYTES=DW*DH*2,PKT_SLOTS=128,UNIT_SLOTS=8;
+static constexpr size_t AU_CAP=262144,QUEUED_CAP=1024*1024;
+static constexpr unsigned DW=OFT_VIDEO_WIDTH,DH=OFT_VIDEO_HEIGHT,RGB_BYTES=DW*DH*2,PKT_SLOTS=128,UNIT_SLOTS=64;
 struct Packet {int64_t at;uint16_t size;uint8_t bytes[1472];};
-struct Unit {uint8_t *data;size_t size;int64_t at;unsigned epoch;bool idr;};
+struct Unit {uint8_t *data;size_t size;int64_t at;unsigned epoch;bool idr,kept;};
 static QueueHandle_t packets,units;
 static StaticQueue_t packet_control,unit_control;
 static StaticSemaphore_t image_control;
 static SemaphoreHandle_t image_lock;
 static uint8_t *packet_storage;
 static uint8_t unit_storage[UNIT_SLOTS*sizeof(Unit)];
-static std::atomic<bool> accepting{false},reassembly_reset{false},visible{false},burst_disabled{false};
+static std::atomic<bool> accepting{false},reassembly_reset{false},visible{false},left{false},wanted{false};
 static std::atomic<unsigned> epoch{1},queued_bytes{0};
 static portMUX_TYPE mux=portMUX_INITIALIZER_UNLOCKED;
 static struct {
-    bool ready,busy;
+    bool ready;
     int decoder_result;
-    unsigned decode_errors,convert_ms,last_idr_decode_ms,p_decode_ms;
+    unsigned decode_errors;
     uint32_t last_idr_generation;
     int64_t last_frame_us,last_idr_source_us,lost_idr_source_us;
     char detail[64],codec_error[128];
@@ -48,19 +48,22 @@ static std::atomic<TaskHandle_t> refresh_task{nullptr};
 static bool gui_refresh,previous_visible;
 
 static void wake_refresh(){TaskHandle_t t=refresh_task.load();if(t)xTaskNotifyGive(t);}
-static unsigned burst_budget(){return burst_disabled.load()?0:1;}
+static void want_idr(){if(!wanted.exchange(true))wake_refresh();}
 static void detail(const char *s)
 {
     portENTER_CRITICAL(&mux);bool changed=strcmp(state.detail,s);snprintf(state.detail,sizeof(state.detail),"%s",s);portEXIT_CRITICAL(&mux);
     if(changed)ESP_LOGI(TAG,"%s",s);
 }
+static void lost_idr(int64_t at)
+{portENTER_CRITICAL(&mux);if(at>state.lost_idr_source_us)state.lost_idr_source_us=at;portEXIT_CRITICAL(&mux);}
+static void give_up(const Unit &u)
+{unsigned e=u.epoch;if(epoch.compare_exchange_strong(e,e+1)&&u.idr)lost_idr(u.at);}
 static bool refresh_success(const oft_udp_snapshot_t &u,uint32_t idr_gen,int64_t idr_src,unsigned requests,uint32_t generation)
 {return u.state==OFT_UDP_READY&&u.keyframe_requests>requests&&u.keyframe_replies==u.keyframe_requests&&idr_gen!=generation&&idr_src>u.keyframe_sent_us;}
-static bool recover_missing(const oft_udp_snapshot_t &u,bool busy,uint32_t idr_gen,int64_t idr_src,int64_t lost_idr,
+static bool recover_missing(const oft_udp_snapshot_t &u,uint32_t idr_gen,int64_t idr_src,int64_t lost,
     unsigned requests,uint32_t generation,bool gui,unsigned missed,int64_t age)
 {
-    bool known_loss=lost_idr>u.keyframe_sent_us&&age>=(int64_t)OFT_VIDEO_MIN_INTERVAL_MS*1000;
-    return gui&&!missed&&(age>OFT_VIDEO_MISSING_TIMEOUT_US||known_loss)&&!busy&&u.state==OFT_UDP_READY&&
+    return gui&&oft_video_ask_again(age,missed,lost>u.keyframe_sent_us)&&u.state==OFT_UDP_READY&&
         u.keyframe_requests>requests&&u.keyframe_replies==u.keyframe_requests&&
         !refresh_success(u,idr_gen,idr_src,requests,generation);
 }
@@ -77,17 +80,16 @@ static bool begin_refresh(unsigned interval_ms)
     return true;
 }
 static void stop_refresh(){refresh_remaining=0;refresh_wait=0;recovery_level=0;oft_udp_cancel_keyframe();}
-extern "C" void oft_video_visible(bool v){if(visible.exchange(v)!=v)wake_refresh();}
+extern "C" void oft_video_visible(bool v){if(visible.exchange(v)!=v){left=!v;wake_refresh();}}
 
 static TickType_t video_poll(void)
 {
     int64_t now=esp_timer_get_time();oft_udp_snapshot_t u;oft_udp_snapshot(&u);
     portENTER_CRITICAL(&mux);
-    bool busy=state.busy;int dec_res=state.decoder_result;
+    int dec_res=state.decoder_result;
     uint32_t idr_gen=state.last_idr_generation;
-    int64_t idr_src=state.last_idr_source_us,lost_idr=state.lost_idr_source_us;
+    int64_t idr_src=state.last_idr_source_us,lost=state.lost_idr_source_us;
     portEXIT_CRITICAL(&mux);
-    unsigned q_units=units?uxQueueMessagesWaiting(units):0;
     bool shown=visible.load();
     if(shown!=previous_visible){
         if(!shown&&gui_refresh){stop_refresh();gui_refresh=false;}
@@ -98,13 +100,13 @@ static TickType_t video_poll(void)
         stop_refresh();gui_refresh=false;
         detail("Controls not ready; picture requests stopped");
     }
-    if(gui_refresh&&!refresh_wait&&!refresh_remaining&&u.state==OFT_UDP_READY&&!busy){
+    if(gui_refresh&&!refresh_wait&&!refresh_remaining&&u.state==OFT_UDP_READY){
         if(begin_refresh(OFT_VIDEO_FRESH_INTERVAL_MS))refresh_remaining=UINT32_MAX;
     }
     if(refresh_wait){
         bool received=refresh_success(u,idr_gen,idr_src,refresh_request_count,refresh_generation);
-        if(recover_missing(u,busy,idr_gen,idr_src,lost_idr,refresh_request_count,refresh_generation,gui_refresh,missed_picture,now-refresh_wait)&&oft_udp_keyframe()){
-            reassembly_reset.store(true);missed_picture=1;refresh_wait=now;
+        if(recover_missing(u,idr_gen,idr_src,lost,refresh_request_count,refresh_generation,gui_refresh,missed_picture,now-refresh_wait)&&oft_udp_keyframe()){
+            reassembly_reset.store(true);missed_picture++;refresh_wait=now;
             refresh_generation=idr_gen;refresh_request_count=u.keyframe_requests;
             if(!dec_res)detail("No new IDR came; asking again");
         }else if(received){
@@ -118,7 +120,7 @@ static TickType_t video_poll(void)
             if(u.keyframe_failures)detail(why);
             else if(!dec_res)detail("No new IDR came; asking again");
         }
-    }else if(refresh_remaining&&now>=refresh_due&&!u.action_busy&&!busy&&!q_units){
+    }else if(refresh_remaining&&(now>=refresh_due||(wanted.load()&&!recovery_level))&&!u.action_busy){
         if(oft_udp_keyframe()){
             reassembly_reset.store(true);
             if(refresh_remaining!=UINT32_MAX)refresh_remaining--;
@@ -160,7 +162,6 @@ extern "C" uint32_t oft_video_latest(uint32_t after,const uint16_t **pixels)
 static void release(Unit &u)
 {
     queued_bytes.fetch_sub(u.size+64);free(u.data);
-    if(units&&uxQueueMessagesWaiting(units)==0)wake_refresh();
 }
 static void codec_trace(void *,int,const char *message)
 {portENTER_CRITICAL(&mux);snprintf(state.codec_error,sizeof(state.codec_error),"%s",message?message:"");portEXIT_CRITICAL(&mux);}
@@ -175,21 +176,26 @@ static ISVCDecoder *new_decoder()
     if(d->Initialize(&p)){WelsDestroyDecoder(d);return nullptr;}return d;
 }
 
-static uint8_t clamp(int x){return(uint8_t)(x<0?0:x>255?255:x);}
+static inline unsigned clamp(int x){return x<0?0:x>255?255:x;}
 static void convert(unsigned char **planes,const SBufferInfo &info,uint16_t *rgb)
 {
     unsigned w=info.UsrData.sSystemBuffer.iWidth,h=info.UsrData.sSystemBuffer.iHeight,fit_w,fit_h;
     oft_video_fit(w,h,DW,DH,&fit_w,&fit_h);
     memset(rgb,0,RGB_BYTES);rgb+=(DH-fit_h)/2*DW+(DW-fit_w)/2;
     int ys=info.UsrData.sSystemBuffer.iStride[0],cs=info.UsrData.sSystemBuffer.iStride[1];
-    for(unsigned y=0;y<fit_h;y++){
-        unsigned sy=y*h/fit_h;
+    uint16_t from[DW];for(unsigned x=0;x<fit_w;x++)from[x]=x*w/fit_w;
+    int red[DW/2+1],green[DW/2+1],blue[DW/2+1];unsigned shown=UINT32_MAX;
+    for(unsigned y=0;y<fit_h;y++,rgb+=DW){
+        unsigned sy=y*h/fit_h;const uint8_t *luma=planes[0]+sy*ys,*u=planes[1]+sy/2*cs,*v=planes[2]+sy/2*cs;
+        // Existing physically accepted BT.709 limited-range conversion.
+        if(sy/2!=shown)for(unsigned x=0;x<=(w-1)/2&&x<=DW/2;x++){
+            int U=u[x]-128,V=v[x]-128;red[x]=459*V+128-298*16;green[x]=-55*U-136*V+128-298*16;blue[x]=541*U+128-298*16;
+        }
+        shown=sy/2;
         for(unsigned x=0;x<fit_w;x++){
-            unsigned sx=x*w/fit_w;int Y=planes[0][sy*ys+sx]-16,U=planes[1][(sy/2)*cs+sx/2]-128,V=planes[2][(sy/2)*cs+sx/2]-128;
-            // Existing physically accepted BT.709 limited-range conversion.
-            uint8_t r=clamp((298*Y+459*V+128)>>8),g=clamp((298*Y-55*U-136*V+128)>>8),b=clamp((298*Y+541*U+128)>>8);
+            unsigned sx=from[x],c=sx/2;int Y=298*luma[sx];
             // The panel's byte order, so that LVGL only copies.
-            rgb[y*DW+x]=__builtin_bswap16((uint16_t)(((r>>3)<<11)|((g>>2)<<5)|(b>>3)));
+            rgb[x]=__builtin_bswap16((uint16_t)(((clamp((Y+red[c])>>8)>>3)<<11)|((clamp((Y+green[c])>>8)>>2)<<5)|(clamp((Y+blue[c])>>8)>>3)));
         }
     }
 }
@@ -214,6 +220,7 @@ static void decode_worker(void *)
     auto *back=(uint16_t*)heap_caps_malloc(RGB_BYTES,MALLOC_CAP_SPIRAM);
     if(!back){detail("Video unavailable: RGB allocation");vTaskDeleteWithCaps(nullptr);return;}
     ISVCDecoder *decoder=nullptr;unsigned current_epoch=0;int expected_frame_num=1;Unit u;
+    unsigned shown=0,idr_ms=0,p_ms=0,convert_ms=0,late_ms=0;int64_t counted=0,rested=0;
     for(;;){
         if(xQueueReceive(units,&u,decoder?pdMS_TO_TICKS(200):portMAX_DELAY)!=pdTRUE){
             oft_udp_snapshot_t s;oft_udp_snapshot(&s);
@@ -224,11 +231,13 @@ static void decode_worker(void *)
         }
         if(u.epoch!=epoch.load()){release(u);detail("Picture superseded");continue;}
         bool first=!decoder||current_epoch!=u.epoch;
-        unsigned predicted_ms;portENTER_CRITICAL(&mux);predicted_ms=state.p_decode_ms+state.convert_ms;portEXIT_CRITICAL(&mux);
-        bool predicted_late=!u.idr&&!oft_video_prediction_timely(u.at,esp_timer_get_time(),predicted_ms,OFT_VIDEO_FRESH_BUDGET_MS);
-        if(!oft_video_timely(u.at,esp_timer_get_time(),first)||predicted_late){
-            epoch.fetch_add(1);release(u);detail("Late picture dropped; waiting for IDR");continue;
+        int64_t now=esp_timer_get_time();
+        if(now-rested>1000000){vTaskDelay(1);rested=now;}
+        if(!oft_video_timely(u.at,now,first)){
+            give_up(u);release(u);want_idr();detail("Late picture dropped; waiting for IDR");continue;
         }
+        if(now-u.at>OFT_VIDEO_BEHIND_US&&!u.idr)want_idr();
+        if(!u.kept&&uxQueueMessagesWaiting(units)){release(u);continue;}
         bool ready=false;
         while(u.epoch==epoch.load()){
             oft_udp_snapshot_t s;oft_udp_snapshot(&s);
@@ -237,57 +246,62 @@ static void decode_worker(void *)
             vTaskDelay(pdMS_TO_TICKS(20));
         }
         if(!ready||u.epoch!=epoch.load()||!oft_video_timely(u.at,esp_timer_get_time(),first)){
-            release(u);detail(u.epoch!=epoch.load()?"Picture superseded":ready?"Late picture dropped; waiting for IDR":"Controls not ready; picture dropped");continue;
+            bool newer=u.epoch!=epoch.load();if(!newer){give_up(u);want_idr();}
+            release(u);detail(newer?"Picture superseded":ready?"Late picture dropped; waiting for IDR":"Controls not ready; picture dropped");continue;
         }
         if(!decoder||current_epoch!=u.epoch){
             if(!decoder)decoder=new_decoder();
             current_epoch=u.epoch;
-            if(!decoder){detail("Video decoder allocation failed");epoch.fetch_add(1);release(u);continue;}
+            if(!decoder){detail("Video decoder allocation failed");give_up(u);release(u);continue;}
         }
-        portENTER_CRITICAL(&mux);state.busy=true;state.codec_error[0]=0;portEXIT_CRITICAL(&mux);
+        portENTER_CRITICAL(&mux);state.codec_error[0]=0;portEXIT_CRITICAL(&mux);
         unsigned char *planes[3]={};SBufferInfo info{};
         int64_t begin=esp_timer_get_time();
         int frame_num=-1;int result=decode_frame(decoder,u.data,u.size,planes,info,&frame_num,(uint64_t)u.at);
         unsigned decode_ms=(unsigned)((esp_timer_get_time()-begin)/1000);
         if(!result&&info.iBufferStatus!=1)result=(int)dsFramePending;
         int w=info.UsrData.sSystemBuffer.iWidth,h=info.UsrData.sSystemBuffer.iHeight;
-        bool good=!result&&planes[0]&&planes[1]&&planes[2]&&w>0&&h>0;
+        bool good=!result&&planes[0]&&planes[1]&&planes[2]&&w>0&&h>0&&w<=(int)DW;
         if(!good&&!result)result=(int)dsBitstreamError;
         if(good&&info.uiOutYuvTimeStamp!=(uint64_t)u.at){
             ESP_LOGW(TAG,"timestamp mismatch");good=false;result=(int)dsBitstreamError;
         }
         if(good){
-            if(u.idr)expected_frame_num=frame_num+1;
-            else if(frame_num<0||frame_num!=expected_frame_num){
+            if(!u.idr&&(frame_num<0||!oft_video_follows(frame_num,expected_frame_num))){
                 ESP_LOGW(TAG,"discontinuity expected=%d observed=%d",expected_frame_num,frame_num);
                 good=false;result=(int)dsBitstreamError;
-            }else ++expected_frame_num;
+            }else expected_frame_num=frame_num+u.kept;
         }
-        unsigned convert_ms=0;
+        if(good&&u.idr){wanted=false;idr_ms=decode_ms;}
+        else if(good)p_ms=p_ms?(p_ms*7+decode_ms+4)/8:decode_ms;
         if(good&&u.epoch==epoch.load()){
             int64_t convert_start=esp_timer_get_time();convert(planes,info,back);
             convert_ms=(unsigned)((esp_timer_get_time()-convert_start)/1000);
             xSemaphoreTake(image_lock,portMAX_DELAY);
             uint16_t *old=published;published=back;back=old;image_generation++;
             uint32_t gen=image_generation;xSemaphoreGive(image_lock);
-            int64_t done=esp_timer_get_time();
+            int64_t done=esp_timer_get_time();shown++;late_ms=(unsigned)((done-u.at)/1000);
             portENTER_CRITICAL(&mux);
             state.ready=true;state.last_frame_us=done;
-            if(u.idr){state.last_idr_generation=gen;state.last_idr_source_us=u.at;state.last_idr_decode_ms=decode_ms;}
-            else{state.p_decode_ms=state.p_decode_ms?(state.p_decode_ms*3+decode_ms)/4:decode_ms;}
+            if(u.idr){state.last_idr_generation=gen;state.last_idr_source_us=u.at;}
             portEXIT_CRITICAL(&mux);
             wake_ui();
-            ESP_LOGI(TAG,"picture %lu idr=%d %dx%d decode_ms=%u convert_ms=%u age_ms=%u least_free=%u",(unsigned long)gen,u.idr,w,h,decode_ms,convert_ms,(unsigned)((done-u.at)/1000),(unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_SPIRAM));
+            if(u.idr)ESP_LOGI(TAG,"picture %lu idr=1 %dx%d bytes=%u",(unsigned long)gen,w,h,(unsigned)u.size);
+            if(done-counted>=1000000){
+                if(counted)ESP_LOGI(TAG,"rate fps_x10=%u idr_ms=%u p_ms=%u convert_ms=%u late_ms=%u queued=%u least_free=%u internal=%u",(unsigned)(shown*10000000LL/(done-counted)),idr_ms,p_ms,
+                    convert_ms,late_ms,(unsigned)uxQueueMessagesWaiting(units),(unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_SPIRAM),
+                    (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL));
+                counted=done;shown=0;
+            }
             detail("Video decoded on Mosaico");
         }else if(result){
-            burst_disabled=true;
             ESP_LOGW(TAG,"decode error=0x%x idr=%d bytes=%u free=%u largest=%u %s",result,u.idr,(unsigned)u.size,(unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM),
                 (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM),state.codec_error);
             portENTER_CRITICAL(&mux);state.decode_errors++;portEXIT_CRITICAL(&mux);
             char why[64];snprintf(why,sizeof(why),result&dsOutOfMemory?"Not enough memory for the picture (0x%x)":"Decode error 0x%x; waiting for IDR",result);
-            epoch.fetch_add(1);detail(why);
-        }else detail("Picture superseded");
-        portENTER_CRITICAL(&mux);state.busy=false;state.decoder_result=result;state.convert_ms=convert_ms;portEXIT_CRITICAL(&mux);
+            give_up(u);want_idr();detail(why);
+        }else if(good)detail("Picture superseded");
+        portENTER_CRITICAL(&mux);state.decoder_result=result;portEXIT_CRITICAL(&mux);
         release(u);
     }
 }
@@ -299,15 +313,11 @@ static void assembly_worker(void *)
     if(!g||!au||!pkt){detail("Video assembly allocation failed");free(g);free(au);free(pkt);vTaskDeleteWithCaps(nullptr);return;}
     oft_media_t assembler;oft_media_init(&assembler,g,au,AU_CAP);
     uint8_t config[4096];size_t config_size=0;uint32_t config_mask=0;
-    bool synchronized=false;unsigned seen_epoch=epoch.load(),remaining_predicted=0;uint16_t session=0;
+    bool synchronized=false;unsigned seen_epoch=epoch.load();uint16_t session=0;
     int64_t last_packet=0;detail("Waiting for SPS/PPS and IDR");accepting=true;
     for(;;){
         if(xQueueReceive(packets,pkt,portMAX_DELAY)!=pdTRUE)continue;
-        if(reassembly_reset.exchange(false)){
-            remaining_predicted=0;
-            assembler.group_active=assembler.continuation=assembler.protect_idr=false;assembler.used=0;assembler.received=0;
-            memset(assembler.finished_at,0,sizeof(assembler.finished_at));
-        }
+        if(reassembly_reset.exchange(false))for(auto &at:assembler.finished_at)if(pkt->at-at>100000)at=0;
         if(pkt->size<20||pkt->size>sizeof(pkt->bytes)){epoch.fetch_add(1);continue;}
         uint16_t next_session=pkt->bytes[2]|((uint16_t)pkt->bytes[3]<<8);
         if(next_session!=session||(last_packet&&pkt->at-last_packet>2000000)){
@@ -316,22 +326,25 @@ static void assembly_worker(void *)
         last_packet=pkt->at;
         if(seen_epoch!=epoch.load()){seen_epoch=epoch.load();synchronized=false;}
         unsigned lost=assembler.dropped,invalid=assembler.invalid;size_t n=oft_media_feed(&assembler,pkt->bytes,pkt->size,pkt->at);
-        if(assembler.dropped!=lost){synchronized=false;detail(assembler.declared>AU_CAP?"Picture over 256 KB dropped":"Video fragment loss; waiting for IDR");}
+        if(assembler.dropped!=lost){synchronized=false;lost_idr(pkt->at);want_idr();detail(assembler.declared>AU_CAP?"Picture over 256 KB dropped":"Video fragment loss; waiting for IDR");}
         else if(assembler.invalid!=invalid)detail("Video packet not understood");
-        portENTER_CRITICAL(&mux);state.lost_idr_source_us=assembler.lost_idr_source_us;portEXIT_CRITICAL(&mux);
         if(!n)continue;
         uint32_t mask=oft_media_nal_mask(au,n);
         unsigned ref=0,kind=9;bool vcl=oft_media_slice(au,n,&ref,&kind);
         if((mask&0x180)&&!(mask&((1u<<5)|(1u<<1)))&&n<=sizeof(config)){
-            if(mask&(1u<<7)){config_size=0;config_mask=0;}
+            if(mask&(1u<<7)){
+                if(n>config_size||memcmp(config,au,n))synchronized=false;
+                config_size=0;config_mask=0;
+            }
             if(config_size+n<=sizeof(config)){memcpy(config+config_size,au,n);config_size+=n;config_mask|=mask;}
         }
         bool idr=(mask&(1u<<5))!=0;
-        if(!oft_video_admit(idr,vcl,kind,burst_budget(),&synchronized,&remaining_predicted))continue;
+        if(left.load())synchronized=false;
+        if(!oft_video_admit(idr,vcl,kind,&synchronized)){if(vcl&&!synchronized&&!left.load())want_idr();continue;}
         size_t prefix=0;
         if(idr)synchronized=false;
         if(!synchronized){
-            if(((mask|config_mask)&0x180)!=0x180){detail("IDR without SPS/PPS");continue;}
+            if(((mask|config_mask)&0x180)!=0x180){lost_idr(pkt->at);detail("IDR without SPS/PPS");continue;}
             seen_epoch=epoch.fetch_add(1)+1;
             Unit obsolete;while(xQueueReceive(units,&obsolete,0)==pdTRUE)release(obsolete);
             prefix=config_size;
@@ -341,19 +354,12 @@ static void assembly_worker(void *)
         bool ok=false;
         if(data){
             memcpy(data,config,prefix);memcpy(data+prefix,au,n);memset(data+prefix+n,0,64);
-            Unit u{data,prefix+n,pkt->at,seen_epoch,idr};queued_bytes.fetch_add(bytes);
+            Unit u{data,prefix+n,pkt->at,seen_epoch,idr,ref!=0};queued_bytes.fetch_add(bytes);
             ok=xQueueSend(units,&u,0)==pdTRUE;if(!ok)release(u);
         }
         if(!ok){
-            synchronized=false;detail("Decoder overloaded; waiting for IDR");
-        }else{
-            synchronized=true;
-            if(idr){
-                portENTER_CRITICAL(&mux);
-                remaining_predicted=oft_video_predicted_prefix(burst_budget(),state.last_idr_decode_ms,state.p_decode_ms,state.convert_ms,OFT_VIDEO_FRESH_BUDGET_MS);
-                portEXIT_CRITICAL(&mux);
-            }
-        }
+            synchronized=false;if(idr)lost_idr(pkt->at);want_idr();detail("Decoder overloaded; waiting for IDR");
+        }else synchronized=true;
     }
 }
 extern "C" void oft_video_start(void)

@@ -1,4 +1,4 @@
-# Cisco's source at the commit its v2.6.0 tag names, with psram.patch: as it comes, it needs more memory than the board has.
+# Cisco's source at the commit its v2.6.0 tag names, with psram.patch: as it comes, it needs more memory and time than the board has.
 set(vendor "${CMAKE_CURRENT_LIST_DIR}/vendor")
 if(NOT EXISTS "${vendor}/codec")
     execute_process(COMMAND git clone -q --depth 1 -b v2.6.0 https://github.com/cisco/openh264.git "${vendor}" COMMAND_ERROR_IS_FATAL ANY)
@@ -15,7 +15,7 @@ if(unpatched)
 endif()
 file(GLOB common "vendor/codec/common/src/*.cpp")
 file(GLOB decoder "vendor/codec/decoder/core/src/*.cpp" "vendor/codec/decoder/plus/src/*.cpp")
-idf_component_register(SRCS ${common} ${decoder} "compat/length_bridge.cpp" "compat/psram_alloc.cpp"
+idf_component_register(SRCS ${common} ${decoder} "compat/length_bridge.cpp" "compat/psram_alloc.cpp" "compat/quarter.cpp"
     INCLUDE_DIRS "vendor/codec/api" "compat" PRIV_INCLUDE_DIRS "vendor/codec/common/inc"
     "vendor/codec/decoder/core/inc" "vendor/codec/decoder/plus/inc" "vendor/codec/api/wels"
     REQUIRES pthread heap)
@@ -27,6 +27,7 @@ target_compile_options(${COMPONENT_LIB} PRIVATE -Os -fno-strict-aliasing -std=gn
     -include "${CMAKE_CURRENT_SOURCE_DIR}/compat/oft_posix.h")
 # Keep -O3 only on hot pixel/entropy decoding loops so code stays compact and fits I-cache.
 foreach(hot
+    "compat/quarter.cpp"
     "vendor/codec/common/src/deblocking_common.cpp"
     "vendor/codec/common/src/intra_pred_common.cpp"
     "vendor/codec/common/src/mc.cpp"
