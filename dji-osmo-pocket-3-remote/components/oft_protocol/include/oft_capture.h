@@ -9,8 +9,9 @@ typedef struct {
 typedef enum {OFT_SHUTTER_NONE,OFT_SHUTTER_PHOTO,OFT_SHUTTER_START,OFT_SHUTTER_STOP} oft_shutter_action_t;
 bool oft_capture_status(const oft_duml_frame_t *frame,int64_t now,oft_camera_state_t *out);
 oft_shutter_action_t oft_capture_select(oft_camera_state_t state,int64_t now);
-typedef struct {bool down,blocked;int64_t changed_us;} oft_button_filter_t;
-bool oft_button_step(oft_button_filter_t *filter,bool down,int64_t now);
+typedef enum {OFT_BUTTON_NONE,OFT_BUTTON_CLICK,OFT_BUTTON_HELD} oft_button_event_t;
+typedef struct {bool down,pressed,blocked;int64_t changed_us,since_us;} oft_button_filter_t;
+oft_button_event_t oft_button_step(oft_button_filter_t *filter,bool down,int64_t now);
 typedef struct {oft_shutter_action_t action;uint16_t sequence;int64_t sent_us;bool pending,acknowledged;int result;} oft_shutter_tx_t;
 void oft_shutter_begin(oft_shutter_tx_t *tx,oft_shutter_action_t action,uint16_t seq,int64_t now);
 bool oft_shutter_reply(oft_shutter_tx_t *tx,const oft_duml_frame_t *frame);

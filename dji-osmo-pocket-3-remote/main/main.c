@@ -19,14 +19,14 @@
 #include <nvs_flash.h>
 
 enum {
-    BRIGHT = 60, DIM = 25,      // percent
+    DIM = 25,                   // percent, at most
     DIM_MS = 60000,
     OFF_MS = 180000,            // without a camera; with one the picture stays
     BATTERY_MS = 10000,
 };
 
 static TaskHandle_t ui_task, btn_task;
-static volatile bool boot_held;
+static volatile bool ai_held, boot_clicked, boot_held;
 
 void wake_ui(void) { if (ui_task) xTaskNotifyGive(ui_task); }
 static uint32_t ticks(void) { return esp_timer_get_time() / 1000; }
@@ -40,21 +40,24 @@ static void IRAM_ATTR on_btn(void *pin) {
 
 // Apart from the screens, as a redraw can outlast a quick press.
 static void watch_buttons(void *unused) {
-    // Held since the start, neither counts.
-    oft_button_filter_t filter = {.blocked = true};
-    bool counted = true;
-    int64_t boot_up = 0;
+    oft_button_filter_t ai = {.blocked = true}, boot = {.blocked = true};      // held since the start, neither counts
     for (;;) {
         int64_t now = esp_timer_get_time();
-        bool btn_down = !gpio_get_level(PIN_BUTTON), boot_down = !gpio_get_level(PIN_BOOT);
-        if (oft_button_step(&filter, btn_down, now)) oft_udp_shutter(now);
-        if (!boot_down) { boot_up = now; counted = false; }
-        else if (!counted && now - boot_up >= HOLD_MS * 1000) { counted = boot_held = true; wake_ui(); }
-        if (!btn_down && !boot_down && !filter.down && !filter.blocked) {
+        bool ai_down = !gpio_get_level(PIN_BUTTON), boot_down = !gpio_get_level(PIN_BOOT);
+        switch (oft_button_step(&ai, ai_down, now)) {
+        case OFT_BUTTON_CLICK: oft_udp_shutter(now); break;
+        case OFT_BUTTON_HELD: ai_held = true; wake_ui(); break;
+        default: break;
+        }
+        switch (oft_button_step(&boot, boot_down, now)) {
+        case OFT_BUTTON_CLICK: boot_clicked = true; wake_ui(); break;
+        case OFT_BUTTON_HELD: boot_held = true; wake_ui(); break;
+        default: break;
+        }
+        if (!ai_down && !boot_down && !ai.down && !boot.down && !ai.pressed && !boot.pressed && !ai.blocked && !boot.blocked) {
             gpio_intr_enable(PIN_BUTTON);
             gpio_intr_enable(PIN_BOOT);
             ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
-            boot_up = esp_timer_get_time();
         } else vTaskDelay(pdMS_TO_TICKS(10));
     }
 }
@@ -63,6 +66,21 @@ void platform_tick(void) { board_tick(); }
 void platform_switch_app(int app) {
     oft_motion_stop();
     board_switch_app(app);
+}
+
+int recall(const char *name, int otherwise) {
+    nvs_handle_t nvs;
+    uint8_t value = otherwise;
+    if (nvs_open("oft_mosaico", NVS_READONLY, &nvs) != ESP_OK) return otherwise;
+    nvs_get_u8(nvs, name, &value);
+    nvs_close(nvs);
+    return value;
+}
+void remember(const char *name, int value) {
+    nvs_handle_t nvs;
+    if (nvs_open("oft_mosaico", NVS_READWRITE, &nvs) != ESP_OK) return;
+    if (nvs_set_u8(nvs, name, value) == ESP_OK) nvs_commit(nvs);
+    nvs_close(nvs);
 }
 
 static void show_battery(void) {
@@ -86,7 +104,7 @@ void app_main(void) {
     gpio_intr_disable(PIN_BOOT);
     ui_init();
     board_screen_on();
-    board_brightness(BRIGHT);
+    board_brightness(ui_brightness());
     ESP_LOGW("pocket3", "first frame after %d ms", (int)ticks());
     lv_indev_t *touch = touch_start();
     show_battery();
@@ -100,16 +118,19 @@ void app_main(void) {
     xTaskCreatePinnedToCore(watch_buttons, "buttons", 3072, NULL, 5, &btn_task, 0);
 
     vTaskPrioritySet(NULL, 3);          // above decoding: a late screen lets go of the gimbal
-    bool dimmed = false;
+    int brightness = ui_brightness();
     for (uint32_t battery_at = ticks();;) {
         if (boot_held) { boot_held = false; ui_show_apps(); }
+        if (boot_clicked) { boot_clicked = false; ui_show_settings(); }
+        if (ai_held) { ai_held = false; ui_held_ai(); }
         lv_indev_read(touch);
         oft_video_lock();
         ui_poll();
         uint32_t next = lv_timer_handler();
         oft_video_unlock();
         uint32_t idle = lv_display_get_inactive_time(NULL);
-        if ((idle < DIM_MS) == dimmed) { dimmed = idle >= DIM_MS; board_brightness(dimmed ? DIM : BRIGHT); }
+        int wanted = idle < DIM_MS ? ui_brightness() : LV_MIN(DIM, ui_brightness());
+        if (wanted != brightness) board_brightness(brightness = wanted);
         if (idle >= OFF_MS && !ui_is_connected()) { board_screen_off(); oft_motion_stop(); board_deep_sleep(); }
         uint32_t now = ticks();
         if (now - battery_at > BATTERY_MS) { battery_at = now; show_battery(); }

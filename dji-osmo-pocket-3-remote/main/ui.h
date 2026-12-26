@@ -7,5 +7,14 @@ void ui_poll(void);
 void ui_set_battery(int percent, bool charging);
 // Stops the gimbal and lists the apps.
 void ui_show_apps(void);
+// The app's own settings, or back from them.
+void ui_show_settings(void);
+// AI held down: does what Settings says.
+void ui_held_ai(void);
+int ui_brightness(void);                // percent
 // Connected, or on the way there without having to be asked again.
 bool ui_is_connected(void);
+
+// main.c or the simulator does these: small numbers that survive a power-off.
+int recall(const char *name, int otherwise);
+void remember(const char *name, int value);

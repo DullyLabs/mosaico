@@ -8,6 +8,8 @@ HERE = Path(__file__).parent
 SHOTS = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else None
 READY = "ble 7 0\nudp 4\nwait 250\n"
 HOME_APP, POCKET3 = "tap 240 155\nwait 150\n", "tap 240 270\nwait 150\n"
+TILTING = "boot\ntap 240 326\nwait 150\ntap 240 351\nwait 150\n"
+DISCONNECT = "boot\ntap 240 418\n"
 MENU = READY + "tap 66 364\nwait 150\n"
 
 # name, script, and exactly what was asked (steering has its own checks)
@@ -22,36 +24,77 @@ TESTS = [
     ("shutter", READY + "tap 414 364\n", ["shutter"]),
     ("recording", READY + "picture\nrecording 1\nwait 200\ntap 414 364\nwait 100\n", ["shutter"]),
     ("photo", READY + "picture\nmode photo\nsaid Photo taken\nwait 200\n", []),
-    ("tilt-waits", READY + "picture\ntap 66 364\nwait 150\ntap 400 358\ntilt 0 0\nwait 200\n", ["tilt mode 1"]),
-    ("tilt-tracks", READY + "picture\ntap 66 364\nwait 150\ntap 400 358\ntilt 1 1\nlimit 1\nwait 200\n", ["tilt mode 1"]),
+    ("tilt-waits", READY + "picture\n" + TILTING + "tilt 0 0\nwait 200\n", ["tilt mode 1"]),
+    ("tilt-tracks", READY + "picture\n" + TILTING + "tilt 1 1\nlimit 1\nwait 200\n", ["tilt mode 1"]),
     ("menu", MENU, []),
-    ("menu-recording", "recording 1\n" + MENU + "tap 120 280\ntap 360 132\n", []),
-    ("menu-photo", "mode photo\n" + MENU + "tap 120 132\n", ["set 22 1 0"]),
-    ("to photo", MENU + "tap 360 132\n", ["set 22 5 0"]),
-    ("zoom to the end", MENU + "tap 460 204\nwait 200\n", ["set 21 434 0"]),
-    ("sizes", MENU + "tap 120 280\nwait 150\n", []),
-    ("size", MENU + "tap 120 280\nwait 150\ntap 80 160\nwait 200\n", ["set 20 10 3"]),
-    ("speeds", MENU + "tap 360 280\nwait 150\n", []),
-    ("speed", MENU + "tap 360 280\nwait 150\ntap 400 280\nwait 200\n", ["set 20 16 6"]),
-    ("shapes", "mode photo\n" + MENU + "tap 120 280\nwait 150\ntap 240 160\n", ["set 23 0 3"]),
-    ("files", "mode photo\n" + MENU + "tap 360 280\nwait 150\ntap 240 160\n", ["set 24 2 0"]),
-    ("center", MENU + "tap 80 358\n", ["center"]),
-    ("turn", MENU + "tap 240 358\n", ["turn 180"]),
-    ("disconnected", MENU + "tap 120 434\nwait 3000\n", ["disconnect"]),
-    ("connects again when told", MENU + "tap 120 434\nwait 300\ntap 120 430\nwait 300\n", ["disconnect", "scan"]),
+    ("menu-recording", "recording 1\n" + MENU + "tap 83 272\ntap 383 48\n", []),
+    ("exposure while recording", "recording 1\n" + MENU + "tap 240 198\n", ["set 27 16 0"]),
+    ("menu-photo", "mode photo\n" + MENU + "tap 197 48\n", ["set 22 1 0"]),
+    ("menu-square", "mode photo\nsquare\n" + MENU, []),
+    ("menu-portrait", "portrait 1\n" + MENU, []),
+    ("menu-refused", MENU + "said The Pocket 3 refused\nwait 200\n", []),
+    ("a square photo has no zoom to drag", "mode photo\nsquare\n" + MENU + "tap 240 130\nwait 150\n", ["set 27 16 0"]),
+    ("to photo", MENU + "tap 383 48\n", ["set 22 5 0"]),
+    ("zoom to the end", MENU + "tap 460 130\nwait 200\n", ["set 21 434 0"]),
+    ("zoom in portrait", "portrait 1\n" + MENU + "tap 460 130\nwait 200\n", ["set 21 434 0"]),
+    ("exposure to the end", MENU + "tap 460 198\nwait 200\n", ["set 27 25 0"]),
+    ("a drag sets each exposure once", MENU + "press 240 198\nmove 242 198\nmove 262 198\nmove 263 198\nrelease\nwait 200\n", ["set 27 16 0", "set 27 17 0"]),
+    ("sizes", MENU + "tap 83 272\nwait 150\n", []),
+    ("size", MENU + "tap 83 272\nwait 150\ntap 80 160\nwait 200\n", ["set 20 10 3"]),
+    ("square size", MENU + "tap 83 272\nwait 150\ntap 80 280\nwait 200\n", ["set 20 105 3"]),
+    ("portrait-sizes", "portrait 1\n" + MENU + "tap 83 272\nwait 150\n", []),
+    ("portrait size", "portrait 1\n" + MENU + "tap 83 272\nwait 150\ntap 80 160\nwait 200\n", ["set 20 66 3"]),
+    ("speeds", MENU + "tap 240 272\nwait 150\n", []),
+    ("speed", MENU + "tap 240 272\nwait 150\ntap 400 280\nwait 200\n", ["set 20 16 6"]),
+    ("colors", MENU + "tap 397 272\nwait 150\n", []),
+    ("color", MENU + "tap 397 272\nwait 150\ntap 397 160\n", ["set 29 61 0"]),
+    ("warmths", MENU + "tap 83 353\nwait 150\n", []),
+    ("warmth", MENU + "tap 83 353\nwait 150\ntap 397 280\nwait 200\n", ["set 28 56 0"]),
+    ("focus", MENU + "tap 240 353\nwait 150\ntap 80 160\n", ["set 30 1 0"]),
+    ("gimbals", MENU + "tap 397 353\nwait 150\n", []),
+    ("gimbal", MENU + "tap 397 353\nwait 150\ntap 240 160\n", ["set 33 1 0"]),
+    ("FPV", MENU + "tap 397 353\nwait 150\ntap 397 160\n", ["set 32 2 0"]),
+    ("FPV-not-while-recording", "recording 1\n" + MENU + "tap 397 353\nwait 150\ntap 397 160\nwait 150\n", ["set 32 2 0 REFUSED"]),
+    ("the menu follows a mode changed under a finger", MENU + "press 240 130\nsquare\nmode photo\nwait 200\nrelease\nwait 200\ntap 240 130\n", ["set 21 326 0", "set 27 16 0"]),
+    ("brightness is kept when BOOT cuts the drag short", READY + "boot\npress 240 142\nmove 100 142\nmove 20 142\nboot\nrelease\n", ["remember brightness 5"]),
+    ("gimbal speed while recording", "recording 1\n" + MENU + "tap 397 353\nwait 150\ntap 80 280\n", ["set 34 0 0"]),
+    ("shapes", "mode photo\n" + MENU + "tap 83 272\nwait 150\ntap 240 160\n", ["set 23 0 3"]),
+    ("files", "mode photo\n" + MENU + "tap 240 272\nwait 150\ntap 240 160\n", ["set 24 2 0"]),
+    ("timer", "mode photo\n" + MENU + "tap 397 272\nwait 150\ntap 240 160\n", ["set 31 3 0"]),
+    ("center", MENU + "tap 122 434\n", ["center"]),
+    ("turn", MENU + "tap 358 434\n", ["turn 180"]),
+    ("settings", READY + "boot\n", []),
+    ("settings-dimmed", READY + "boot\npress 240 142\nmove 100 142\nmove 20 142\nrelease\nwait 100\n", ["remember brightness 5"]),
+    ("brightest", READY + "boot\ntap 470 142\n", ["remember brightness 100"]),
+    ("BOOT again closes Settings", READY + "boot\nboot\ntap 414 364\n", ["shutter"]),
+    ("Settings goes back to the menu", MENU + "boot\ntap 50 48\nwait 150\ntap 122 434\n", ["center"]),
+    ("Settings before connecting", "ble 1 2\nwait 200\nboot\ntap 240 418\ntap 50 48\nwait 150\ntap 240 205\n", ["select 1"]),
+    ("Settings stays when the camera connects", "ble 1 0\nwait 200\nboot\n" + READY + "tap 50 48\nwait 150\ntap 414 364\n", ["shutter"]),
+    ("holds", READY + "boot\ntap 240 234\nwait 150\n", []),
+    ("holding AI changes modes", READY + "ai\n", ["set 22 5 0"]),
+    ("and back to video", "mode photo\n" + READY + "ai\n", ["set 22 1 0"]),
+    ("held-ai-while-recording", "recording 1\n" + READY + "ai\nwait 100\n", []),
+    ("holding AI does nothing without a camera", "ble 1 0\nwait 200\nai\n", []),
+    ("holding AI turns around", READY + "boot\ntap 240 234\nwait 150\ntap 240 209\nwait 150\nai\n", ["remember hold_ai 1", "turn 180"]),
+    ("holding AI changes the steering", READY + "boot\ntap 240 234\nwait 150\ntap 240 359\nwait 150\nai\nwait 200\nai\n", ["remember hold_ai 3", "tilt mode 1", "tilt mode 0"]),
+    ("steers", READY + "boot\ntap 240 326\nwait 150\n", []),
+    ("apps over Settings", READY + "boot\nhold\n" + POCKET3 + "tap 50 48\nwait 150\ntap 414 364\n", ["shutter"]),
+    ("Settings from the apps", MENU + "hold\nboot\ntap 50 48\nwait 150\ntap 122 434\n", ["center"]),
+    ("disconnected", MENU + DISCONNECT + "wait 3000\n", ["disconnect"]),
+    ("connects again when told", MENU + DISCONNECT + "wait 300\ntap 120 430\nwait 300\n", ["disconnect", "scan"]),
     ("apps", READY + "hold\n", []),
     ("apps-switching", MENU + "hold\n" + HOME_APP, ["disconnect"]),
     ("apps-not-installed", MENU + "hold\n" + HOME_APP + "wait 600\n", ["disconnect", "switch app 0", "scan"]),
     ("apps before connecting", "ble 1 2\nwait 200\nhold\n" + HOME_APP + "wait 600\n", ["disconnect", "switch app 0", "scan"]),
-    ("no way back while switching", MENU + "hold\n" + HOME_APP + POCKET3 + "tap 80 358\nwait 600\n", ["disconnect", "switch app 0", "scan"]),
+    ("no way back while switching", MENU + "hold\n" + HOME_APP + POCKET3 + "tap 122 434\nwait 600\n", ["disconnect", "switch app 0", "scan"]),
     ("apps back to the picture", READY + "hold\n" + POCKET3 + "tap 414 364\n", ["shutter"]),
-    ("apps back to the menu", MENU + "hold\n" + POCKET3 + "tap 80 358\n", ["center"]),
-    ("apps back by swipe", MENU + "hold\npress 60 420\nmove 160 420\nmove 230 420\nmove 300 420\nrelease\nwait 200\ntap 80 358\n", ["center"]),
+    ("apps back to the menu", MENU + "hold\n" + POCKET3 + "tap 122 434\n", ["center"]),
+    ("apps back by swipe", MENU + "hold\npress 60 420\nmove 160 420\nmove 230 420\nmove 300 420\nrelease\nwait 200\ntap 122 434\n", ["center"]),
     ("the list stays when the camera connects", "ble 1 0\nwait 200\nhold\n" + READY + HOME_APP + "wait 600\n", ["disconnect", "switch app 0", "scan"]),
     ("and goes back to the picture", "ble 1 0\nwait 200\nhold\n" + READY + POCKET3 + "tap 414 364\n", ["shutter"]),
     ("the list stays when the camera drops", MENU + "hold\nudp 0\nble 1 2\nwait 250\n" + HOME_APP + "wait 600\n", ["disconnect", "switch app 0", "scan"]),
     ("and goes back to connecting", MENU + "hold\nudp 0\nble 1 2\nwait 250\n" + POCKET3 + "tap 240 205\n", ["select 1"]),
-    ("swipe back is no tap", MENU + "press 60 358\nmove 100 358\nmove 160 358\nmove 230 358\nmove 300 358\nrelease\nwait 200\ntap 414 364\n", ["shutter"]),
+    ("swipe back is no tap", MENU + "press 60 434\nmove 100 434\nmove 160 434\nmove 230 434\nmove 300 434\nrelease\nwait 200\ntap 414 364\n", ["shutter"]),
     ("a lost link connects again by itself", READY + "udp 5\nwait 2600\n", ["disconnect", "scan"]),
     ("gives-up", "ble 9 0\nwait 8500\n", ["scan"] * 3),
 ]
@@ -72,16 +115,23 @@ def check(test):
 
 
 def steering():
-    """The stick follows the finger, stops at its edge, and lets go on release, on a second page and when the link drops."""
+    """The stick follows the finger from where it landed, stops at its edge, and lets go on release, on a second page and when the link drops."""
     problems = []
     def steers(script): return [tuple(line.split()[1:]) for line in run(script) if line.startswith("steer")]
     pushed = steers(READY + "press 240 362\nmove 300 362\nmove 470 362\nrelease\n")
     if pushed[0] != ("0.00", "0.00", "on") or pushed[-2][0] != "1.00" or pushed[-1] != ("0.00", "0.00", "off"): problems.append(f"push right: {pushed}")
     up = steers(READY + "press 240 362\nmove 240 270\nrelease\n")
     if not any(y == "1.00" for _, y, _ in up): problems.append(f"push up: {up}")
+    corner = steers(READY + "press 170 430\nmove 150 410\nmove 120 380\nrelease\n")
+    if corner[0] != ("0.00", "0.00", "on") or any(float(x) > 0 or float(y) < 0 for x, y, _ in corner) or corner[-2][:2] == ("0.00", "0.00"): problems.append(f"up and left from the lower left: {corner}")
+    tap = steers(READY + "tap 160 440\n")
+    if any(line[:2] != ("0.00", "0.00") for line in tap): problems.append(f"a tap steers: {tap}")
+    twice = steers(READY + "boot\ntap 240 234\nwait 150\ntap 240 359\nwait 150\ntap 50 48\nwait 150\npress 240 362\nmove 300 300\nai\nrelease\nwait 100\npress 250 400\nwait 100\nai\nwait 300\nrelease\n")
+    off = next(i for i, line in enumerate(twice) if line[2] == "off")
+    if any(line[2] == "on" and line[:2] != ("0.00", "0.00") for line in twice[off:]): problems.append(f"steers by itself after tilting: {twice}")
     lost = steers(READY + "press 240 362\nmove 300 362\nudp 5\nwait 300\n")
     if lost[-1][2] != "off": problems.append(f"link lost while steering: {lost}")
-    tilt = steers(READY + "tap 66 364\nwait 150\ntap 400 358\nwait 200\npress 240 362\nmove 300 362\nrelease\n")
+    tilt = steers(READY + TILTING + "press 240 362\nmove 300 362\nrelease\n")
     if any(line[2] == "on" for line in tilt): problems.append(f"steers in tilt mode: {tilt}")
     held = steers(READY + "press 240 362\nmove 300 300\nhold\nmove 300 280\nwait 100\nrelease\n")
     if held[-1] != ("0.00", "0.00", "off") or [line[2] for line in held].count("off") != 1: problems.append(f"apps while steering: {held}")
@@ -96,5 +146,5 @@ with ThreadPoolExecutor(6) as pool:
     problems = [p for p in pool.map(check, TESTS) if p] + stick.result()
 protocol = subprocess.run([HERE / "build/protocol"], capture_output=True, text=True)
 print(protocol.stdout, end="")
-print(*problems, f"{len(TESTS) + 6} screen checks, {len(problems)} failed", sep="\n")
+print(*problems, f"{len(TESTS) + 9} screen checks, {len(problems)} failed", sep="\n")
 sys.exit(bool(problems) or protocol.returncode)

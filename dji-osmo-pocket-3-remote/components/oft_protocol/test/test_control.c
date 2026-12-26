@@ -34,6 +34,17 @@ static void test_release_cancel_and_rate(void)
     TEST_ASSERT_EQUAL_INT(0,w.y);TEST_ASSERT_EQUAL_INT(OFT_CONTROL_DISABLED,c.state);
     oft_control_tick(&c,&in,true,in.timestamp_us+2,mock_send,&w);TEST_ASSERT_EQUAL_INT(0,w.y); /* held old input cannot resume */
 }
+static void test_release_is_sent_three_times(void)
+{
+    oft_control_t c;oft_control_init(&c);writer_t w={0};
+    oft_input_t in={.yaw=1,.active=true,.gesture=1,.timestamp_us=1000000};
+    oft_control_tick(&c,&in,true,1000000,mock_send,&w);
+    in.active=false;in.timestamp_us=1010000;
+    for(int64_t now=1010000;now<1600000;now+=10000)oft_control_tick(&c,&in,true,now,mock_send,&w);
+    TEST_ASSERT_EQUAL_UINT(3,c.zeros);TEST_ASSERT_EQUAL_UINT(4,w.calls);TEST_ASSERT_EQUAL_INT(OFT_CONTROL_ARMED,c.state);
+    in.active=true;in.gesture++;in.timestamp_us=1700000;oft_control_tick(&c,&in,true,1700000,mock_send,&w);
+    in.timestamp_us=1760000;oft_control_tick(&c,&in,true,1760000,mock_send,&w);TEST_ASSERT_EQUAL_INT(188,w.y); /* never into the next drag */
+}
 static void test_watchdog_fault_and_explicit_reset(void)
 {
     oft_control_t c;oft_control_init(&c);writer_t w={0};
@@ -65,6 +76,7 @@ void oft_control_selftests(void)
 {
     RUN_TEST(test_radial_deadzone_and_limits);
     RUN_TEST(test_release_cancel_and_rate);
+    RUN_TEST(test_release_is_sent_three_times);
     RUN_TEST(test_watchdog_fault_and_explicit_reset);
     RUN_TEST(test_failed_zero_is_not_reported_as_stopped);
 }

@@ -10,7 +10,7 @@ typedef struct {
     uint32_t last_gesture,blocked_gesture;
     int yaw_offset,pitch_offset;
     int64_t last_send_us,last_zero_us;
-    unsigned sends,zeros,failures;
+    unsigned sends,zeros,failures,zeros_due; /* a lone zero could be lost */
     bool have_sent,have_blocked_gesture,stop_required;
 } oft_control_t;
 /* Session owner only; no GUI or network dependencies, no queue backlog.

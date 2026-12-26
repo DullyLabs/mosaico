@@ -24,7 +24,8 @@ static bool emit(oft_control_t *c,int y,int p,int64_t now,oft_control_send_t sen
         return false;
     }
     c->yaw_offset=y;c->pitch_offset=p;c->last_send_us=now;c->have_sent=true;
-    if(!y&&!p){c->zeros++;c->last_zero_us=now;c->stop_required=false;}
+    if(y||p)c->zeros_due=2;
+    else {c->zeros++;c->last_zero_us=now;c->stop_required=false;}
     return true;
 }
 void oft_control_stop(oft_control_t *c,bool fault,int64_t now,oft_control_send_t send,void *ctx)
@@ -49,6 +50,9 @@ void oft_control_tick(oft_control_t *c,const oft_input_t *in,bool gate,int64_t n
 {
     if(c->state==OFT_CONTROL_FAULT)return;
     if(!gate){oft_control_stop(c,c->state==OFT_CONTROL_ACTIVE,now,send,ctx);return;}
+    if(!c->stop_required&&c->zeros_due&&now-c->last_zero_us>=50000){
+        c->zeros_due--;if(send&&send(0,0,ctx)){c->sends++;c->zeros++;c->last_zero_us=now;}
+    }
     if(!in||in->timestamp_us>now||now-in->timestamp_us>=250000){
         if(c->state==OFT_CONTROL_ACTIVE)oft_control_stop(c,true,now,send,ctx);
         return;

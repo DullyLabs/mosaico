@@ -1,5 +1,5 @@
 // Runs the Pocket 3 screens on a Mac against a pretend camera, driven by lines on stdin: those of ../../common/sim/screen.h, and
-//   ble STATE CHOICES | wifi STATE | udp STATE | mode video|photo | recording 0|1 | tilt CALIBRATED TRACKING | limit MASK | picture | said WORDS | battery PERCENT CHARGING | hold
+//   ble STATE CHOICES | wifi STATE | udp STATE | mode video|photo | portrait 0|1 | square | recording 0|1 | tilt CALIBRATED TRACKING | limit MASK | picture | said WORDS | battery PERCENT CHARGING | hold | boot | ai (held)
 #include "../../common/platform.h"
 #include "../../common/sim/screen.h"
 #include "../main/ui.h"
@@ -20,6 +20,8 @@ static bool steering;
 
 int64_t esp_timer_get_time(void) { return (int64_t)ticks() * 1000 + 1; }
 void platform_tick(void) {}
+int recall(const char *name, int otherwise) { return otherwise; }
+void remember(const char *name, int value) { printf("remember %s %d\n", name, value); }
 void platform_switch_app(int app) { printf("switch app %d\n", app); }
 void touch_tilt_area(const lv_area_t *area, bool enabled) {}
 
@@ -42,6 +44,8 @@ bool oft_udp_setting(oft_setting_action_t action, unsigned a, unsigned b) {
     bool ok = oft_settings_can_set(&set.values, udp.camera, action, a, b, esp_timer_get_time());
     printf("set %d %u %u%s\n", action, a, b, ok ? "" : " REFUSED");
     if (ok && action == OFT_SET_ZOOM) set.values.lens = a;
+    if (!ok) { strcpy(set.detail, "Not available now"); set.failures++; }
+    if (ok) oft_settings_accepted(&set.values, action, a);
     if (ok && action == OFT_SET_VIDEO) { set.values.resolution = a; set.values.fps = b; }
     return ok;
 }
@@ -80,9 +84,9 @@ int main(void) {
     udp.battery = 91;
     set_mode(false);
     set.values = (oft_settings_state_t){.resolution = 0x10, .fps = 3, .video_valid = true, .lens_valid = true, .lens = 217,
-                                        .photo_valid = true, .photo_aspect = 1, .photo_file_valid = true, .photo_file = 1, .video_cap_valid = true};
-    static const uint8_t sizes[] = {0x0a, 0x2d, 0x10};
-    for (int i = 0; i < 18; i++) set.values.pairs[set.values.pair_count++] = (oft_video_pair_t){sizes[i / 6], 1 + i % 6, 0};
+                                        .photo_valid = true, .photo_aspect = 1, .photo_file_valid = true, .photo_file = 1,
+                                        .ev_valid = true, .ev = OFT_EV_ZERO, .warmth_valid = true, .color_valid = true, .focus_valid = true, .focus = 2, .timer_valid = true, .gimbal_valid = true, .gimbal_speed_valid = true, .gimbal_speed = 1};
+    oft_settings_reference_pairs(&set.values, 1);
     ui_init();
     ui_set_battery(82, false);
     char line[256], word[16], rest[200];
@@ -102,12 +106,20 @@ int main(void) {
         } else if (!strcmp(word, "udp")) { udp.state = a; udp.live_enabled = a == OFT_UDP_READY; strcpy(udp.detail, "UDP receive timeout"); }
         else if (!strcmp(word, "wifi")) wifi.state = a;
         else if (!strcmp(word, "mode")) set_mode(!strcmp(rest, "photo"));
+        else if (!strcmp(word, "portrait")) {
+            set.values.portrait_valid = true;
+            set.values.portrait = a;
+            set.values.resolution = a ? 0x6c : 0x10;
+            oft_settings_reference_pairs(&set.values, 1);
+        } else if (!strcmp(word, "square")) set.values.photo_aspect = 3;
         else if (!strcmp(word, "recording")) udp.camera.recording = a;
         else if (!strcmp(word, "tilt")) { udp.head_sensor_calibrated = a; udp.head_tracking = b; }
         else if (!strcmp(word, "limit")) udp.head_limit_mask = a;
         else if (!strcmp(word, "picture")) { pictures++; pictured = esp_timer_get_time(); }
-        else if (!strcmp(word, "said")) snprintf(udp.shutter_detail, sizeof udp.shutter_detail, "%s", rest);
+        else if (!strcmp(word, "said")) { snprintf(udp.shutter_detail, sizeof udp.shutter_detail, "%s", rest); udp.shutter_news++; }
         else if (!strcmp(word, "hold")) { ui_show_apps(); run(40); }
+        else if (!strcmp(word, "boot")) { ui_show_settings(); run(40); }
+        else if (!strcmp(word, "ai")) { ui_held_ai(); run(40); }
         else if (!strcmp(word, "battery")) ui_set_battery(a, b);
         else { printf("unknown: %s", line); return 1; }
     }

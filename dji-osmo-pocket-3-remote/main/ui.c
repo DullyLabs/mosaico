@@ -13,22 +13,26 @@
 #include <stdlib.h>
 #include <string.h>
 
-enum { PICTURE_X = (SIZE - OFT_VIDEO_WIDTH) / 2, PICTURE_Y = 44, STICK = 216, KNOB = 84, SHUTTER = 100,
-       NO_ZOOM = 217,                   // the lens position for 1x
+enum { PICTURE_X = (SIZE - OFT_VIDEO_WIDTH) / 2, PICTURE_Y = 44, STICK = 216, KNOB = 84,
+       REST = 12, FULL = 78,            // px from where the finger landed: still, and top speed
+       SHUTTER = 100, NO_ZOOM = 217,                   // the lens position for 1x
        TRIES = 3, RETRY_MS = 2000, SAID_MS = 3000 };
 #define ON HEX(0x1D5F8A)
 #define RECORD HEX(0xE5342B)
 
-typedef enum { CONNECT, LIVE, MENU, SIZES, RATES, APPS } page_t;
+typedef enum { CONNECT, LIVE, MENU, CHOICES, SETTINGS, HOLD_AI, STEER, APPS } page_t;
 
 static struct {
-    page_t page, under_apps;
+    page_t page, under_settings, under_apps;
+    int brightness, hold_ai;
     lv_obj_t *screen, *title, *detail, *retry;
     lv_obj_t *battery, *camera, *recording, *picture, *empty, *note, *note_text, *stick, *knob, *hint, *shutter;
-    lv_obj_t *cards[9], *texts[9], *fill;
-    int codes[9], count;                // what a choice page offers
-    int percent, zoom;
-    bool charging, zooming, active;
+    lv_obj_t *cards[9], *texts[9], *fills[4];
+    struct { oft_setting_action_t action; int a, b; } offers[9];       // a choice page's
+    int offered, choosing;
+    int percent, value;                 // what a finger drags a slider to
+    lv_obj_t *dragged;
+    bool charging, zooms, active;
     // Connecting again by itself, unless told to disconnect.
     bool stay, leaving;
     int tries, next_app;
@@ -45,6 +49,7 @@ static uint32_t shown;
 static lv_image_dsc_t image;
 
 static void show(page_t page);
+static void say(const char *words);
 
 static void show_if(lv_obj_t *obj, bool wanted) {
     if (lv_obj_has_flag(obj, LV_OBJ_FLAG_HIDDEN) == wanted) lv_obj_set_flag(obj, LV_OBJ_FLAG_HIDDEN, !wanted);
@@ -67,30 +72,41 @@ static void let_go(void) {
 
 static void on_stick(lv_event_t *e) {
     lv_event_code_t code = lv_event_get_code(e);
-    float yaw = 0, pitch = 0;
+    static lv_point_t origin;
+    static bool at_edge;
+    float yaw = 0, pitch = 0, x = 0, y = 0;
     bool down = code == LV_EVENT_PRESSED || code == LV_EVENT_PRESSING;
     if (udp.head_mode || (!down && code != LV_EVENT_RELEASED && code != LV_EVENT_PRESS_LOST)) return;
-    if (code == LV_EVENT_PRESSED) ui.input.gesture++;
+    if (code == LV_EVENT_PRESSING && !ui.active) return;
     if (down) {
         lv_point_t p;
-        lv_area_t a;
         lv_indev_get_point(lv_indev_active(), &p);
-        lv_obj_get_coords(ui.stick, &a);
-        float reach = (STICK - KNOB) / 2.0f;
-        yaw = (p.x - (a.x1 + a.x2) / 2.0f) / reach;
-        pitch = ((a.y1 + a.y2) / 2.0f - p.y) / reach;
-        float far = sqrtf(yaw * yaw + pitch * pitch);
-        if (far > 1) { yaw /= far; pitch /= far; }
-        if (far < .12f) yaw = pitch = 0;
+        if (code == LV_EVENT_PRESSED) { ui.input.gesture++; origin = p; at_edge = false; }
+        float dx = p.x - origin.x, dy = origin.y - p.y, far = sqrtf(dx * dx + dy * dy);
+        if (far > REST) {
+            float push = fminf(1, (far - REST) / (FULL - REST)), speed = fminf(1, .1201f + .88f * push * push);
+            yaw = dx / far * speed;
+            pitch = dy / far * speed;
+            x = dx / far * push;
+            y = dy / far * push;
+            if (push == 1 && !at_edge) platform_tick();
+            if (push == 1 || push < .9f) at_edge = push == 1;
+        }
     }
     steer(yaw, pitch, down);
-    lv_obj_align(ui.knob, LV_ALIGN_CENTER, yaw * (STICK - KNOB) / 2, -pitch * (STICK - KNOB) / 2);
+    lv_obj_align(ui.knob, LV_ALIGN_CENTER, x * (STICK - KNOB) / 2, -y * (STICK - KNOB) / 2);
 }
 
 // MARK: - Live
 
 static void open_menu(lv_event_t *e) { show(MENU); }
 static void tap_shutter(lv_event_t *e) { oft_udp_shutter(esp_timer_get_time()); }
+
+static void build_note(int y, lv_opa_t opacity) {
+    ui.note = box(ui.screen, PICTURE_X, y, OFT_VIDEO_WIDTH, 38, 0, lv_color_black());
+    lv_obj_set_style_bg_opa(ui.note, opacity, 0);
+    lv_obj_center(ui.note_text = text(ui.note, &text24, TEXT, ""));
+}
 
 static void build_live(void) {
     ui.battery = text(ui.screen, &text24, DIM, "");
@@ -104,9 +120,7 @@ static void build_live(void) {
     ui.picture = lv_image_create(ui.screen);
     lv_obj_set_pos(ui.picture, PICTURE_X, PICTURE_Y);
     if (shown) lv_image_set_src(ui.picture, &image);
-    ui.note = box(ui.screen, PICTURE_X, PICTURE_Y + OFT_VIDEO_HEIGHT - 38, OFT_VIDEO_WIDTH, 38, 0, lv_color_black());
-    lv_obj_set_style_bg_opa(ui.note, LV_OPA_70, 0);
-    lv_obj_center(ui.note_text = text(ui.note, &text24, TEXT, ""));
+    build_note(PICTURE_Y + OFT_VIDEO_HEIGHT - 38, LV_OPA_70);
 
     ui.stick = box(ui.screen, (SIZE - STICK) / 2, 254, STICK, STICK, LV_RADIUS_CIRCLE, CARD);
     lv_obj_add_flag(ui.stick, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_PRESS_LOCK);
@@ -128,16 +142,31 @@ static void build_live(void) {
     lv_obj_center(ui.shutter);
 }
 
+static void say(const char *words) {
+    snprintf(ui.said, sizeof ui.said, "%s", words);
+    ui.said_at = lv_tick_get();
+}
+
 // What just happened, for a moment, or what is wrong for as long as it is.
+static const char *news(void) {
+    static unsigned heard[2];
+    if (heard[0] != udp.shutter_news && *udp.shutter_detail) say(udp.shutter_detail);
+    if (heard[1] != set.failures && *set.detail) say(set.detail);
+    heard[0] = udp.shutter_news;
+    heard[1] = set.failures;
+    return *ui.said && lv_tick_elaps(ui.said_at) < SAID_MS ? ui.said : "";
+}
 static const char *live_note(const oft_video_snapshot_t *video) {
-    if (strcmp(ui.said, udp.shutter_detail)) {
-        snprintf(ui.said, sizeof ui.said, "%s", udp.shutter_detail);
-        ui.said_at = lv_tick_get();
-    }
-    if (*ui.said && lv_tick_elaps(ui.said_at) < SAID_MS) return ui.said;
+    const char *said = news();
+    if (*said) return said;
     if (udp.head_mode && udp.head_limit_mask) return "As far as it turns";
     if (shown && esp_timer_get_time() - video->last_frame_us > 5000000) return "Old picture";
     return "";
+}
+
+static void refresh_note(const char *words) {
+    set_text(ui.note_text, words);
+    show_if(ui.note, *words);
 }
 
 static void refresh_live(void) {
@@ -176,9 +205,7 @@ static void refresh_live(void) {
     show_if(ui.picture, shown);
     show_if(ui.empty, !shown);
     set_text(lv_obj_get_child(ui.empty, 0), video.decode_errors ? "Could not show the picture" : udp.keyframe_failures ? "Pocket 3 sent no picture" : "Waiting for the picture");
-    const char *note = live_note(&video);
-    set_text(ui.note_text, note);
-    show_if(ui.note, *note);
+    refresh_note(live_note(&video));
 
     show_if(ui.knob, !udp.head_mode);
     show_if(ui.hint, udp.head_mode);
@@ -191,7 +218,10 @@ static void refresh_live(void) {
 
 // MARK: - Menu
 
-static void back(lv_event_t *e) { if (!ui.leaving) show(ui.page == APPS ? ui.under_apps : ui.page == MENU ? LIVE : MENU); }
+static page_t before(page_t page) {
+    return page == APPS ? ui.under_apps : page == SETTINGS ? ui.under_settings : page > SETTINGS ? SETTINGS : page == MENU ? LIVE : MENU;
+}
+static void back(lv_event_t *e) { if (!ui.leaving) show(before(ui.page)); }
 static void on_swipe(lv_event_t *e) {
     if (lv_indev_get_gesture_dir(lv_indev_active()) != LV_DIR_RIGHT || ui.page < MENU) return;
     lv_indev_wait_release(lv_indev_active());
@@ -202,10 +232,7 @@ static void header(const char *title) {
     lv_obj_t *obj = button(ui.screen, 4, 0, 100, 96, 48, lv_color_black(), back, 0);
     lv_obj_t *disc = box(obj, 10, 10, 76, 76, LV_RADIUS_CIRCLE, CARD);
     lv_obj_align(text(disc, &icons40, TEXT, ICON_BACK), LV_ALIGN_CENTER, -2, 0);
-    ui.title = text(ui.screen, &text30, TEXT, title);
-    lv_obj_set_pos(ui.title, 108, 14);
-    ui.detail = text(ui.screen, &text24, DIM, "");
-    lv_obj_set_pos(ui.detail, 108, 48);
+    lv_obj_set_pos(text(ui.screen, &text30, TEXT, title), 108, 30);
 }
 
 static int widest_zoom(void) {
@@ -216,127 +243,196 @@ static int widest_zoom(void) {
 static void tap_mode(lv_event_t *e) { oft_udp_setting(OFT_SET_MODE, (intptr_t)lv_event_get_user_data(e), 0); }
 static void tap_open(lv_event_t *e) { show((page_t)(intptr_t)lv_event_get_user_data(e)); }
 static void tap_turn(lv_event_t *e) { if (oft_udp_action((intptr_t)lv_event_get_user_data(e))) show(LIVE); }
-static void tap_tilt(lv_event_t *e) { oft_udp_head_mode(!udp.head_mode); show(LIVE); }
-static void tap_disconnect(lv_event_t *e) { ui.stay = true; oft_udp_disconnect(); }
 
-static void drag_zoom(lv_event_t *e) {
+// The place of the finger on a slider from `low` to `high`, or -1 when it is not dragging it.
+static int drag(lv_event_t *e, int low, int high) {
     lv_event_code_t code = lv_event_get_code(e);
-    if (code == LV_EVENT_RELEASED || code == LV_EVENT_PRESS_LOST) ui.zooming = false;
-    if (code != LV_EVENT_PRESSED && code != LV_EVENT_PRESSING) return;
-    int widest = widest_zoom();
-    if (widest <= NO_ZOOM || !set.values.lens_valid) return;
+    if (code == LV_EVENT_RELEASED || code == LV_EVENT_PRESS_LOST) ui.dragged = NULL;
+    if (code != LV_EVENT_PRESSED && code != LV_EVENT_PRESSING) return -1;
+    ui.dragged = lv_event_get_target_obj(e);
     lv_point_t p;
     lv_indev_get_point(lv_indev_active(), &p);
-    int zoom = NO_ZOOM + LV_CLAMP(0, p.x - EDGE - 32, WIDE - 64) * (widest - NO_ZOOM) / (WIDE - 64);
-    if (!ui.zooming || abs(zoom - ui.zoom) >= 4) oft_udp_setting(OFT_SET_ZOOM, zoom, 0);
-    ui.zoom = zoom;
-    ui.zooming = true;
+    int end = lv_obj_get_height(ui.dragged) / 2, room = WIDE - 2 * end;
+    return low + (LV_CLAMP(0, p.x - EDGE - end, room) * (high - low) + room / 2) / room;
+}
+static void fill(int slot, int value, int low, int high) {
+    int least = lv_obj_get_style_height(ui.cards[slot], 0);
+    set_width(ui.fills[slot], least + LV_CLAMP(0, value - low, high - low) * (WIDE - least) / (high - low));
+}
+
+static void drag_zoom(lv_event_t *e) {
+    bool first = !ui.dragged;
+    int widest = widest_zoom(), zoom = drag(e, NO_ZOOM, LV_MAX(widest, NO_ZOOM + 1));
+    if (zoom < 0 || widest <= NO_ZOOM || (!first && abs(zoom - ui.value) < 4 && zoom != widest && zoom != NO_ZOOM) || (!first && zoom == ui.value)) return;
+    oft_udp_setting(OFT_SET_ZOOM, ui.value = zoom, 0);
+}
+static void drag_exposure(lv_event_t *e) {
+    bool first = !ui.dragged;
+    int ev = drag(e, OFT_EV_ZERO - 9, OFT_EV_ZERO + 9);
+    if (ev < 0 || (!first && ev == ui.value)) return;
+    oft_udp_setting(OFT_SET_EV, ui.value = ev, 0);
+}
+
+static void slider(int slot, int y, int h, lv_event_cb_t dragged) {
+    lv_obj_t *track = ui.cards[slot] = box(ui.screen, EDGE, y, WIDE, h, h / 2, CARD);
+    lv_obj_add_flag(track, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_remove_flag(track, LV_OBJ_FLAG_GESTURE_BUBBLE);
+    lv_obj_add_event_cb(track, on_press, LV_EVENT_PRESSED, NULL);
+    lv_obj_add_event_cb(track, dragged, LV_EVENT_ALL, NULL);
+    ui.fills[slot] = box(track, 0, 0, 0, h, h / 2, ON);
+    lv_obj_center(ui.texts[slot] = text(track, &text24, TEXT, ""));
 }
 
 static lv_obj_t *cell(int slot, int x, int y, int w, int h, const char *name, lv_event_cb_t tapped, intptr_t data) {
-    ui.cards[slot] = button(ui.screen, x, y, w, h, h / 2, CARD, tapped, data);
+    ui.cards[slot] = button(ui.screen, x, y, w, h, LV_MIN(h / 2, 32), CARD, tapped, data);
     lv_obj_center(ui.texts[slot] = text(ui.cards[slot], &text24, TEXT, name));
     return ui.cards[slot];
 }
 
-static void build_menu(void) {
-    header("Camera");
-    cell(0, EDGE, 100, 228, 64, "Video", tap_mode, 1);
-    cell(1, 244, 100, 228, 64, "Photo", tap_mode, 5);
-    lv_obj_t *track = ui.cards[2] = box(ui.screen, EDGE, 172, WIDE, 64, 32, CARD);
-    lv_obj_add_flag(track, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_remove_flag(track, LV_OBJ_FLAG_GESTURE_BUBBLE);
-    lv_obj_set_style_opa(track, LV_OPA_40, LV_STATE_DISABLED);
-    lv_obj_add_event_cb(track, on_press, LV_EVENT_PRESSED, NULL);
-    lv_obj_add_event_cb(track, drag_zoom, LV_EVENT_ALL, NULL);
-    ui.fill = box(track, 0, 0, 0, 64, 32, ON);
-    lv_obj_center(ui.texts[2] = text(track, &text24, TEXT, ""));
-    cell(3, EDGE, 244, 228, 72, "", tap_open, SIZES);
-    cell(4, 244, 244, 228, 72, "", tap_open, RATES);
-    cell(5, EDGE, 324, 149, 68, "Center", tap_turn, false);
-    cell(6, 165, 324, 150, 68, "Turn 180°", tap_turn, true);
-    cell(7, 323, 324, 149, 68, "", tap_tilt, 0);
-    cell(8, EDGE, 400, WIDE, 68, "Disconnect", tap_disconnect, 0);
-}
+// MARK: - What the camera can be set to
+
+typedef enum { SIZE_OF, RATE, COLOR, WARMTH, FOCUS, GIMBAL, SHAPE, FILE_TYPE, TIMER } choice_t;
+static const char *const choice_names[] = {"Size", "Frame rate", "Color", "Warmth", "Focus", "Gimbal", "Shape", "File", "Timer"};
+static const choice_t choices[2][6] = {{SIZE_OF, RATE, COLOR, WARMTH, FOCUS, GIMBAL}, {SHAPE, FILE_TYPE, TIMER, WARMTH, FOCUS, GIMBAL}};
+
+static void tap_choice(lv_event_t *e) { ui.choosing = (intptr_t)lv_event_get_user_data(e); show(CHOICES); }
 
 static const char *shape_name(int aspect) { return aspect == 1 ? "16:9" : "Square"; }
 static const char *file_name(int file) { return file == 1 ? "JPEG" : "RAW + JPEG"; }
-
-static void refresh_menu(void) {
-    char words[32];
-    const oft_settings_state_t *s = &set.values;
-    bool can = can_set();
-    set_text(ui.detail, set.busy ? "Setting\u2026" : udp.camera.recording ? "Recording" : set.detail);
-    for (int i = 0; i < 2; i++) {
-        set_fill(ui.cards[i], udp.camera.valid && photo() == i ? ON : CARD);
-        set_enabled(ui.cards[i], can);
-    }
-    int widest = widest_zoom(), zoom = ui.zooming ? ui.zoom : s->lens;
-    bool zooms = widest > NO_ZOOM && s->lens_valid;
-    snprintf(words, sizeof words, zooms ? "Zoom %d.%dx" : "No zoom", zoom / NO_ZOOM, zoom % NO_ZOOM * 10 / NO_ZOOM);
-    set_text(ui.texts[2], words);
-    set_enabled(ui.cards[2], zooms);
-    set_width(ui.fill, zooms ? 64 + LV_CLAMP(0, zoom - NO_ZOOM, widest - NO_ZOOM) * (WIDE - 64) / (widest - NO_ZOOM) : 0);
-
-    bool sized = photo() ? s->photo_valid : s->video_valid && oft_settings_resolution(s->resolution), rated = photo() ? s->photo_file_valid : s->video_valid;
-    set_text(ui.texts[3], !sized ? "Size" : photo() ? shape_name(s->photo_aspect) : oft_settings_resolution(s->resolution));
-    snprintf(words, sizeof words, "%u fps", oft_settings_fps(s->fps));
-    set_text(ui.texts[4], !rated ? photo() ? "File" : "Speed" : photo() ? file_name(s->photo_file) : words);
-    set_enabled(ui.cards[3], can && sized && (photo() || s->pair_count));
-    set_enabled(ui.cards[4], can && rated && (photo() || s->pair_count));
-    set_enabled(ui.cards[5], !udp.action_busy);
-    set_enabled(ui.cards[6], !udp.action_busy);
-    set_text(ui.texts[7], udp.head_mode ? "Joystick" : "Tilt");
+static const char *color_name(int color) { return color == 0x3d ? "D-Log M" : color == 0x3c ? "HLG" : "Normal"; }
+static const char *focus_name(int focus) { return focus == 1 ? "Single" : "Continuous"; }
+static const char *const gimbal_names[] = {"Follow", "Tilt lock", "FPV"}, *const speed_names[] = {"Fast", "Normal", "Slow"};
+static int gimbal(void) { return set.values.gimbal == OFT_GIMBAL_FPV ? OFT_GIMBAL_FPV : set.values.tilt_locked ? OFT_GIMBAL_TILT_LOCKED : OFT_GIMBAL_FOLLOW; }
+static const char *number(const char *format, int value) {
+    static char words[24];
+    snprintf(words, sizeof words, format, value);
+    return words;
 }
 
-// MARK: - A size, or a speed
-
-static void tap_choice(lv_event_t *e) {
-    int code = ui.codes[(intptr_t)lv_event_get_user_data(e)];
+// What it is set to now, or nothing when the camera has not said.
+static const char *chosen(choice_t choice) {
     const oft_settings_state_t *s = &set.values;
-    if (photo()) {
-        if (ui.page == SIZES) oft_udp_setting(OFT_SET_PHOTO_SIZE, s->photo_size, code);
-        else oft_udp_setting(OFT_SET_PHOTO_FILE, code, 0);
-    } else if (ui.page == RATES) oft_udp_setting(OFT_SET_VIDEO, s->resolution, code);
-    else {
-        int rate = s->fps;
-        for (int i = 6; i && !oft_settings_video_pair(s, code, rate); i--) rate = i;
-        oft_udp_setting(OFT_SET_VIDEO, code, rate);
+    switch (choice) {
+    case SIZE_OF: return s->video_valid && oft_settings_resolution(s->resolution) ? oft_settings_resolution(s->resolution) : "";
+    case RATE: return s->video_valid ? number("%d fps", oft_settings_fps(s->fps)) : "";
+    case COLOR: return s->color_valid ? color_name(s->color) : "";
+    case WARMTH: return !s->warmth_valid ? "" : s->warmth ? number("%d00 K", s->warmth) : "Auto";
+    case FOCUS: return s->focus_valid ? focus_name(s->focus) : "";
+    case GIMBAL: return s->gimbal_valid ? gimbal_names[gimbal()] : "";
+    case SHAPE: return s->photo_valid ? shape_name(s->photo_aspect) : "";
+    case FILE_TYPE: return s->photo_file_valid ? file_name(s->photo_file) : "";
+    case TIMER: return !s->timer_valid ? "" : s->timer ? number("%d s", s->timer) : "Off";
     }
+    return "";
+}
+static bool choosable(choice_t choice) {
+    const oft_settings_state_t *s = &set.values;
+    if (choice == GIMBAL) return udp.camera.valid && !set.busy;
+    return can_set() && (choice == SIZE_OF || choice == RATE ? s->video_valid && s->pair_count : choice == SHAPE ? s->photo_valid : choice == FILE_TYPE ? s->photo_file_valid : true);
+}
+
+static void tap_offer(lv_event_t *e) {
+    int i = (intptr_t)lv_event_get_user_data(e);
+    oft_udp_setting(ui.offers[i].action, ui.offers[i].a, ui.offers[i].b);
     show(MENU);
 }
-
-static void offer(int code, bool now, const char *name) {
-    for (int i = 0; i < ui.count; i++) if (ui.codes[i] == code) return;
-    if (ui.count == 9) return;
-    int i = ui.count++;
-    ui.codes[i] = code;
-    cell(i, EDGE + i % 3 * 157, TOP + i / 3 * 124, 150, 116, name, tap_choice, i);
-    lv_obj_set_style_radius(ui.cards[i], 36, 0);
+static void offer(const char *name, bool now, oft_setting_action_t action, int a, int b) {
+    for (int i = 0; i < ui.offered; i++) if (ui.offers[i].action == action && ui.offers[i].a == a && ui.offers[i].b == b) return;
+    if (ui.offered == 9) return;
+    int i = ui.offered++;
+    ui.offers[i].action = action;
+    ui.offers[i].a = a;
+    ui.offers[i].b = b;
+    cell(i, EDGE + i % 3 * 157, TOP + i / 3 * 124, 150, 116, name, tap_offer, i);
     if (now) set_fill(ui.cards[i], ON);
 }
 
 static void build_choices(void) {
+    static const uint8_t colors[] = {0, 0x3c, 0x3d}, kelvins[] = {0, 28, 32, 40, 50, 56, 65, 75, 90}, seconds[] = {0, 3, 5, 7};
     const oft_settings_state_t *s = &set.values;
-    ui.count = 0;
-    if (photo()) {
-        header(ui.page == SIZES ? "Shape" : "File");
-        // 3 is square, in the camera's own numbers.
-        if (ui.page == SIZES) for (int i = 1; i <= 3; i += 2) offer(i, s->photo_aspect == i, shape_name(i));
-        else for (int i = 1; i <= 2; i++) offer(i, s->photo_file == i, file_name(i));
-        return;
-    }
-    header(ui.page == SIZES ? "Size" : "Speed");
-    if (ui.page == SIZES) {
+    ui.offered = 0;
+    header(choice_names[ui.choosing]);
+    switch ((choice_t)ui.choosing) {
+    case SIZE_OF:
         for (int i = 0; i < s->pair_count; i++) {
-            int size = s->pairs[i].resolution;
-            if (oft_settings_video_pair(s, size, s->pairs[i].fps)) offer(size, s->resolution == size, oft_settings_resolution(size));
+            int size = s->pairs[i].resolution, rate = s->fps;
+            for (int j = 6; j && !oft_settings_video_pair(s, size, rate); j--) rate = j;
+            if (oft_settings_video_pair(s, size, rate)) offer(oft_settings_resolution(size), s->resolution == size, OFT_SET_VIDEO, size, rate);
         }
-    } else for (int i = 1; i <= 6; i++) {
-        char words[16];
-        snprintf(words, sizeof words, "%u fps", oft_settings_fps(i));
-        if (oft_settings_video_pair(s, s->resolution, i)) offer(i, s->fps == i, words);
+        break;
+    case RATE:
+        for (int i = 1; i <= 6; i++) if (oft_settings_video_pair(s, s->resolution, i)) offer(number("%d fps", oft_settings_fps(i)), s->fps == i, OFT_SET_VIDEO, s->resolution, i);
+        break;
+    case COLOR: for (int i = 0; i < 3; i++) offer(color_name(colors[i]), s->color_valid && s->color == colors[i], OFT_SET_COLOR, colors[i], 0); break;
+    case WARMTH: for (int i = 0; i < 9; i++) offer(i ? number("%d00 K", kelvins[i]) : "Auto", s->warmth_valid && s->warmth == kelvins[i], OFT_SET_WARMTH, kelvins[i], 0); break;
+    case FOCUS: for (int i = 1; i <= 2; i++) offer(focus_name(i), s->focus_valid && s->focus == i, OFT_SET_FOCUS, i, 0); break;
+    case GIMBAL:
+        for (int i = 0; i < 3; i++) {
+            bool lock = s->gimbal_valid && gimbal() != OFT_GIMBAL_FPV && i != OFT_GIMBAL_FPV;
+            offer(gimbal_names[i], s->gimbal_valid && gimbal() == i, lock ? OFT_SET_TILT_LOCK : OFT_SET_GIMBAL, i, 0);
+        }
+        for (int i = 0; i < 3; i++) offer(speed_names[i], s->gimbal_speed_valid && s->gimbal_speed == i, OFT_SET_GIMBAL_SPEED, i, 0);
+        break;
+    // 3 is square, in the camera's own numbers.
+    case SHAPE: for (int i = 1; i <= 3; i += 2) offer(shape_name(i), s->photo_aspect == i, OFT_SET_PHOTO_SIZE, s->photo_size, i); break;
+    case FILE_TYPE: for (int i = 1; i <= 2; i++) offer(file_name(i), s->photo_file == i, OFT_SET_PHOTO_FILE, i, 0); break;
+    case TIMER: for (int i = 0; i < 4; i++) offer(i ? number("%d s", seconds[i]) : "Off", s->timer_valid && s->timer == seconds[i], OFT_SET_TIMER, seconds[i], 0); break;
     }
+}
+
+enum { ZOOM_SLOT, EXPOSURE_SLOT, MODE_SLOT };
+static lv_obj_t *menu_values[6], *menu_cells[8];
+
+static bool zooms(void) { return widest_zoom() > NO_ZOOM && set.values.lens_valid; }
+
+static void build_menu(void) {
+    header("");
+    cell(MODE_SLOT, 108, 10, 178, 76, "Video", tap_mode, 1);
+    cell(MODE_SLOT + 1, 294, 10, 178, 76, "Photo", tap_mode, 5);
+    int y = TOP;
+    if ((ui.zooms = zooms())) { slider(ZOOM_SLOT, y, 60, drag_zoom); y += 68; }
+    slider(EXPOSURE_SLOT, y, 60, drag_exposure);
+    y += 68;
+    int h = (SIZE - EDGE - y - 16) / 3;
+    for (int i = 0; i < 8; i++) {
+        bool turns = i >= 6;
+        menu_cells[i] = button(ui.screen, turns ? EDGE + (i - 6) * 236 : EDGE + i % 3 * 157, y + i / 3 * (h + 8), turns ? 228 : 150, h, LV_MIN(h / 2, 32), CARD,
+                               turns ? tap_turn : tap_choice, turns ? i == 7 : choices[photo()][i]);
+        lv_obj_t *name = text(menu_cells[i], &text24, turns ? TEXT : DIM, turns ? i == 7 ? "Turn 180°" : "Center" : choice_names[choices[photo()][i]]);
+        lv_obj_align(name, LV_ALIGN_CENTER, 0, turns ? 0 : -15);
+        if (!turns) lv_obj_align(menu_values[i] = text(menu_cells[i], &text24, TEXT, ""), LV_ALIGN_CENTER, 0, 15);
+    }
+    build_note(414, LV_OPA_COVER);
+    lv_obj_set_style_radius(ui.note, 19, 0);
+}
+
+static void refresh_menu(void) {
+    static bool was_photo;
+    const oft_settings_state_t *s = &set.values;
+    if (!ui.dragged && (ui.zooms != zooms() || was_photo != photo())) { was_photo = photo(); show(MENU); return; }
+    bool can = can_set();
+    for (int i = 0; i < 2; i++) {
+        set_fill(ui.cards[MODE_SLOT + i], udp.camera.valid && photo() == i ? ON : CARD);
+        set_enabled(ui.cards[MODE_SLOT + i], can);
+    }
+    char words[32];
+    if (ui.zooms) {
+        int widest = widest_zoom(), zoom = ui.dragged == ui.cards[ZOOM_SLOT] ? ui.value : s->lens;
+        snprintf(words, sizeof words, "Zoom %d.%dx", zoom / NO_ZOOM, zoom % NO_ZOOM * 10 / NO_ZOOM);
+        set_text(ui.texts[ZOOM_SLOT], words);
+        fill(ZOOM_SLOT, zoom, NO_ZOOM, LV_MAX(widest, NO_ZOOM + 1));
+    }
+    bool dragged = ui.dragged == ui.cards[EXPOSURE_SLOT];
+    int ev = dragged ? ui.value : s->ev_valid ? s->ev : OFT_EV_ZERO, tenths = abs(ev - OFT_EV_ZERO) * 10 / 3;
+    snprintf(words, sizeof words, !dragged && !s->ev_valid ? "Exposure" : "Exposure %s%d.%d", ev > OFT_EV_ZERO ? "+" : ev < OFT_EV_ZERO ? "\u2013" : "", tenths / 10, tenths % 10);
+    set_text(ui.texts[EXPOSURE_SLOT], words);
+    fill(EXPOSURE_SLOT, ev, OFT_EV_ZERO - 9, OFT_EV_ZERO + 9);
+    for (int i = 0; i < 6; i++) {
+        set_text(menu_values[i], chosen(choices[photo()][i]));
+        set_enabled(menu_cells[i], choosable(choices[photo()][i]));
+    }
+    for (int i = 6; i < 8; i++) set_enabled(menu_cells[i], !udp.action_busy);
+    refresh_note(news());
 }
 
 // MARK: - Connecting
@@ -411,6 +507,108 @@ static void keep_connected(void) {
     else { ui.tries++; oft_ble_rescan(); }
 }
 
+// MARK: - Settings
+
+typedef enum { HOLD_MODE, HOLD_TURN, HOLD_CENTER, HOLD_STEER, HOLD_COUNT } hold_t;
+static const char *const holds[HOLD_COUNT] = {"Photo or video", "Turn 180°", "Center", "Joystick or tilting"};
+
+int ui_brightness(void) { return ui.brightness; }
+
+static void tap_hold(lv_event_t *e) {
+    ui.hold_ai = (intptr_t)lv_event_get_user_data(e);
+    remember("hold_ai", ui.hold_ai);
+    show(SETTINGS);
+}
+static void set_steering(bool tilt) {
+    if (udp.head_mode == tilt) return;
+    let_go();
+    oft_udp_head_mode(tilt);
+}
+static void tap_steer(lv_event_t *e) {
+    set_steering((intptr_t)lv_event_get_user_data(e));
+    show(ui.under_settings == CONNECT ? SETTINGS : LIVE);
+}
+static void tap_disconnect(lv_event_t *e) { ui.stay = true; oft_udp_disconnect(); show(ui.under_settings); }
+
+static void drag_brightness(lv_event_t *e) {
+    bool was = ui.dragged;
+    int step = drag(e, 1, 20);
+    if (step > 0) ui.brightness = step * 5;
+    else if (was && !ui.dragged) remember("brightness", ui.brightness);
+}
+
+static lv_obj_t *row(int slot, int y, int h, const char *name, const char *more, lv_event_cb_t tapped, intptr_t data) {
+    ui.cards[slot] = button(ui.screen, EDGE, y, WIDE, h, h / 2, CARD, tapped, data);
+    lv_obj_align(text(ui.cards[slot], &text24, TEXT, name), LV_ALIGN_LEFT_MID, 28, 0);
+    lv_obj_align(ui.texts[slot] = text(ui.cards[slot], &text24, DIM, more), LV_ALIGN_RIGHT_MID, -28, 0);
+    return ui.cards[slot];
+}
+
+static void build_settings(void) {
+    header("Settings");
+    slider(0, 100, 84, drag_brightness);
+    row(1, 192, 84, "Hold AI", holds[ui.hold_ai], tap_open, HOLD_AI);
+    row(2, 284, 84, "Steer by", "", tap_open, STEER);
+    row(3, 376, 84, "Disconnect", "", tap_disconnect, 0);
+}
+static void refresh_settings(void) {
+    char words[32];
+    snprintf(words, sizeof words, "Brightness %d%%", ui.brightness);
+    set_text(ui.texts[0], words);
+    fill(0, ui.brightness, 5, 100);
+    set_text(ui.texts[2], udp.head_mode ? "Tilting" : "Joystick");
+    set_enabled(ui.cards[3], udp.state == OFT_UDP_READY);
+}
+
+static void build_holds(void) {
+    header("Hold AI to change");
+    for (int i = 0; i < HOLD_COUNT; i++) {
+        row(i, 100 + i * 75, 68, holds[i], "", tap_hold, i);
+        if (i == ui.hold_ai) set_fill(ui.cards[i], ON);
+    }
+}
+
+static void build_steer(void) {
+    static const char *const names[] = {"Joystick", "Tilting"};
+    static const char *const how[] = {"Drag the big circle, and let go to stop.",
+                                      "Hold a finger on the big circle, then tilt the remote: the camera follows. Let go to stop."};
+    header("Steer by");
+    for (int i = 0; i < 2; i++) {
+        ui.cards[i] = button(ui.screen, EDGE, 100 + i * 170, WIDE, 162, 40, udp.head_mode == i ? ON : CARD, tap_steer, i);
+        lv_obj_set_pos(text(ui.cards[i], &text30, TEXT, names[i]), 28, 18);
+        lv_obj_t *label = text(ui.cards[i], &text24, udp.head_mode == i ? TEXT : DIM, how[i]);
+        lv_obj_set_width(label, WIDE - 56);
+        lv_obj_set_pos(label, 28, 58);
+    }
+}
+
+void ui_held_ai(void) {
+    if (ui.leaving || udp.state != OFT_UDP_READY) return;
+    platform_tick();
+    lv_display_trigger_activity(NULL);
+    bool done = true;
+    switch (ui.hold_ai) {
+    case HOLD_MODE: if ((done = can_set())) done = oft_udp_setting(OFT_SET_MODE, photo() ? 1 : 5, 0); break;
+    case HOLD_TURN: done = oft_udp_action(true); break;
+    case HOLD_CENTER: done = oft_udp_action(false); break;
+    case HOLD_STEER: set_steering(!udp.head_mode); break;
+    }
+    say(!done ? "Not available now" : ui.hold_ai == HOLD_MODE ? photo() ? "Video" : "Photo" : ui.hold_ai == HOLD_STEER ? "" : holds[ui.hold_ai]);
+}
+
+static page_t base(void) { page_t page = ui.page == APPS ? ui.under_apps : ui.page; return page >= SETTINGS ? ui.under_settings : page; }
+
+void ui_show_settings(void) {
+    if (ui.leaving) return;
+    platform_tick();
+    lv_display_trigger_activity(NULL);
+    lv_indev_wait_release(lv_indev_get_next(NULL));
+    bool open = ui.page >= SETTINGS && ui.page != APPS;
+    page_t under = base();
+    ui.under_settings = under;
+    show(open ? under : SETTINGS);
+}
+
 // MARK: - Apps
 
 static void pick_app(int app) {
@@ -433,15 +631,16 @@ void ui_show_apps(void) {
 
 // MARK: - Pages
 
-static void (*const builders[])(void) = {build_connect, build_live, build_menu, build_choices, build_choices, build_apps};
-static void (*const refreshers[])(void) = {refresh_connect, refresh_live, refresh_menu};
+static void (*const builders[])(void) = {build_connect, build_live, build_menu, build_choices, build_settings, build_holds, build_steer, build_apps};
+static void (*const refreshers[])(void) = {refresh_connect, refresh_live, refresh_menu, NULL, refresh_settings, NULL, NULL, NULL};
 
-static void refresh_page(void) { if (ui.page < SIZES) refreshers[ui.page](); }
+static void refresh_page(void) { if (refreshers[ui.page]) refreshers[ui.page](); }
 
 static void show(page_t page) {
     let_go();
+    if (ui.dragged && ui.page == SETTINGS) remember("brightness", ui.brightness);
+    ui.dragged = NULL;
     ui.page = page;
-    ui.zooming = false;
     lv_obj_t *old = ui.screen;
     ui.screen = lv_obj_create(NULL);
     lv_obj_remove_style_all(ui.screen);
@@ -461,11 +660,13 @@ void ui_poll(void) {
     oft_network_snapshot(&wifi);
     oft_udp_settings_snapshot(&set);
     keep_connected();
-    bool ready = udp.state == OFT_UDP_READY, listing = ui.page == APPS;
-    if (ready != ((listing ? ui.under_apps : ui.page) != CONNECT)) {
+    bool ready = udp.state == OFT_UDP_READY;
+    if (ready != (base() != CONNECT)) {
         lv_display_trigger_activity(NULL);
         page_t page = ready ? LIVE : CONNECT;
-        if (listing) ui.under_apps = page; else show(page);
+        if (ui.page < SETTINGS) show(page);
+        else if (ui.page == APPS && ui.under_apps < SETTINGS) ui.under_apps = page;
+        else ui.under_settings = page;
     }
     oft_video_visible(ui.page == LIVE);
     refresh_page();
@@ -473,6 +674,8 @@ void ui_poll(void) {
 static void refresh(lv_timer_t *timer) { ui_poll(); }
 
 void ui_init(void) {
+    ui.brightness = recall("brightness", 60);
+    ui.hold_ai = recall("hold_ai", HOLD_MODE);
     show(CONNECT);
     lv_timer_create(refresh, 100, NULL);
 }

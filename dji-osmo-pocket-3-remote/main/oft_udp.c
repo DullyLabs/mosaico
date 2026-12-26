@@ -79,9 +79,9 @@ bool oft_udp_setting(oft_setting_action_t c,unsigned a,unsigned b)
 {
     int64_t now=esp_timer_get_time();portENTER_CRITICAL(&mux);
     bool ok=view.state==OFT_UDP_READY&&!view.action_busy&&!head_held&&!view.shutter_busy&&
-        (!settings.busy||c==OFT_SET_ZOOM)&&oft_settings_can_set(&settings.values,view.camera,c,a,b,now);
+        (!settings.busy||c==OFT_SET_ZOOM||c==OFT_SET_EV)&&oft_settings_can_set(&settings.values,view.camera,c,a,b,now);
     if(ok)setting_request=(typeof(setting_request)){c,a,b,now};
-    else strlcpy(settings.detail,"Not available now",sizeof(settings.detail));
+    else {strlcpy(settings.detail,"Not available now",sizeof(settings.detail));settings.failures++;}
     portEXIT_CRITICAL(&mux);return ok;
 }
 void oft_udp_snapshot(oft_udp_snapshot_t *out){portENTER_CRITICAL(&mux);*out=view;portEXIT_CRITICAL(&mux);}
@@ -91,7 +91,7 @@ bool oft_udp_shutter(int64_t at)
     oft_shutter_action_t action=oft_capture_select(view.camera,at);
     bool accepted=view.state==OFT_UDP_READY&&!view.shutter_busy&&(!view.settings_busy||action==OFT_SHUTTER_STOP)&&action!=OFT_SHUTTER_NONE&&!atomic_load(&shutter_request);
     if(accepted){shutter_request_action=action;atomic_store(&shutter_request,(long long)at);}
-    else strlcpy(view.shutter_detail,"Not ready yet",sizeof(view.shutter_detail));
+    else {strlcpy(view.shutter_detail,"Not ready yet",sizeof(view.shutter_detail));view.shutter_news++;}
     portEXIT_CRITICAL(&mux);return accepted;
 }
 bool oft_udp_keyframe(void)
@@ -173,7 +173,7 @@ static void setting_complete(bool success,const char *detail)
 {
     setting_tx.active=false;
     portENTER_CRITICAL(&mux);settings.busy=false;view.settings_busy=false;
-    if(!success)setting_request.at=0;
+    if(!success){setting_request.at=0;settings.failures++;}
     strlcpy(settings.detail,detail,sizeof(settings.detail));portEXIT_CRITICAL(&mux);
     wake_ui();
 }
@@ -192,6 +192,14 @@ static void setting_observed(int64_t now)
     if(same)setting_complete(true,"");
     else if(now-setting_tx.at>5000000)setting_complete(false,"Not confirmed");
 }
+static bool setting_start(oft_setting_action_t c,unsigned a,unsigned b,int64_t now)
+{
+    uint16_t seq;setting_send_due=now+100000; // <=10Hz, one pending SET, latest slider input only
+    if(!setting_send(c,a,b,&seq))return false;
+    if(c==OFT_SET_GIMBAL)action_cooldown=now+2000000; // it may recenter, as an action does
+    setting_tx=(typeof(setting_tx)){.active=true,.action=c,.a=a,.b=b,.sequence=seq,.at=now};
+    portENTER_CRITICAL(&mux);settings.busy=true;view.settings_busy=true;settings.detail[0]=0;portEXIT_CRITICAL(&mux);return true;
+}
 static void settings_received(const oft_duml_frame_t *f,int64_t now)
 {
     if(!f->cmd_set&&f->cmd_id==0x99){
@@ -200,13 +208,21 @@ static void settings_received(const oft_duml_frame_t *f,int64_t now)
         }
         portENTER_CRITICAL(&mux);oft_settings_observe(&settings.values,f,now);portEXIT_CRITICAL(&mux);
     }
-    if(setting_tx.active&&f->sender==1&&f->receiver==2&&f->cmd_set==2&&(f->flags==0x80||f->flags==0xc0)){
+    if(setting_tx.active&&f->receiver==2&&(f->flags==0x80||f->flags==0xc0)){
         uint8_t raw[100];oft_duml_frame_t wanted;size_t n=oft_settings_build(setting_tx.action,setting_tx.a,setting_tx.b,setting_tx.sequence,raw,sizeof(raw));
-        bool expected=n&&oft_duml_decode(raw,n,&wanted)&&f->cmd_id==wanted.cmd_id&&f->sequence==setting_tx.sequence;
+        if(!n||!oft_duml_decode(raw,n,&wanted)||f->sender!=wanted.receiver||f->cmd_set!=wanted.cmd_set)return;
+        bool expected=f->cmd_id==wanted.cmd_id&&f->sequence==setting_tx.sequence;
         bool verify=setting_tx.queried&&f->sequence==setting_tx.verify_sequence&&
             f->cmd_id==(setting_tx.action==OFT_SET_PHOTO_SIZE?0x13:0x17);
         if(expected||verify){
             if(!f->payload_size||f->payload[0]){setting_complete(false,"The Pocket 3 refused");return;}
+            if(setting_tx.action>=OFT_SET_EV){
+                portENTER_CRITICAL(&mux);oft_settings_accepted(&settings.values,setting_tx.action,setting_tx.a);portEXIT_CRITICAL(&mux);
+                bool tilt=setting_tx.action==OFT_SET_GIMBAL&&setting_tx.a!=OFT_GIMBAL_FPV;unsigned locked=setting_tx.a==OFT_GIMBAL_TILT_LOCKED;
+                setting_complete(true,"");
+                if(tilt&&!setting_start(OFT_SET_TILT_LOCK,locked,0,now))setting_complete(false,"Not sent");
+                return;
+            }
             bool size_reply=f->cmd_id==0x13,file_reply=f->cmd_id==0x17;
             if(size_reply||file_reply){
                 if(f->payload_size!=(size_reply?3u:2u)){setting_complete(false,"Photo settings not read");return;}
@@ -225,7 +241,7 @@ static void settings_tick(int64_t now)
     if(view.state!=OFT_UDP_READY){setting_tx.active=false;portENTER_CRITICAL(&mux);setting_request.at=0;settings.busy=false;view.settings_busy=false;portEXIT_CRITICAL(&mux);return;}
     if(atomic_exchange(&settings_refresh,false)){subscription_cursor=0;subscription_due=now;}
     if((rejected_subscriptions&(1u<<OFT_SUB_VIDEO_CAP))&&view.camera.raw_mode==1){
-        portENTER_CRITICAL(&mux);if(oft_settings_reference_pairs(&settings.values,view.camera.raw_mode))settings.detail[0]=0;portEXIT_CRITICAL(&mux);
+        portENTER_CRITICAL(&mux);oft_settings_reference_pairs(&settings.values,view.camera.raw_mode);portEXIT_CRITICAL(&mux);
     }
     if(setting_tx.active){
         if(now-setting_tx.at>5000000){setting_complete(false,"No answer");return;}
@@ -244,11 +260,8 @@ static void settings_tick(int64_t now)
     if(request.at){
         if(now<request.at||now-request.at>2000000||view.action_busy||head_held||view.shutter_busy||
             !oft_settings_can_set(&settings.values,view.camera,request.action,request.a,request.b,now))return;
-        uint16_t seq;
-        setting_send_due=now+100000; // <=10Hz, one pending SET, latest slider input only
-        if(!setting_send(request.action,request.a,request.b,&seq)){setting_complete(false,"Not sent");return;}
-        setting_tx=(typeof(setting_tx)){.active=true,.action=request.action,.a=request.a,.b=request.b,.sequence=seq,.at=now};
-        portENTER_CRITICAL(&mux);settings.busy=true;view.settings_busy=true;settings.detail[0]=0;portEXIT_CRITICAL(&mux);return;
+        if(!setting_start(request.action,request.a,request.b,now))setting_complete(false,"Not sent");
+        return;
     }
     if(subscription_cursor<OFT_SETTINGS_SUB_COUNT+2&&now>=subscription_due){
         if(subscription_cursor>=OFT_SETTINGS_SUB_COUNT&&view.camera.mode!=OFT_CAPTURE_PHOTO){subscription_cursor=OFT_SETTINGS_SUB_COUNT+2;return;}
@@ -306,6 +319,7 @@ static void frame_received(const oft_duml_frame_t *f,void *unused)
     }
     oft_shutter_reply(&shutter,f);
     settings_received(f,now);
+    portENTER_CRITICAL(&mux);oft_settings_gimbal(&settings.values,f);portEXIT_CRITICAL(&mux);
     uint8_t battery;int16_t candidates[3];float camera_yaw,camera_pitch;
     if(oft_p3_head_feedback(f,&camera_yaw,&camera_pitch)){
         float unwrapped;bool seed=!head_camera_yaw.valid;
@@ -348,8 +362,7 @@ static void frame_received(const oft_duml_frame_t *f,void *unused)
         state(OFT_UDP_ENABLE,"Enabled; checking control keepalive");
     }
     if(reply(f,4,4,0x50,f->sequence)&&oft_wifi_pending_take(&pending_heartbeats,f->sequence)){
-        static const uint8_t expected[]={0,1,4,1,0,5,1,1};
-        if(f->payload_size!=sizeof(expected)||memcmp(f->payload,expected,sizeof(expected))){close_session(true,"Unexpected control keepalive response");return;}
+        if(!oft_settings_keepalive(f->payload,f->payload_size)){close_session(true,"Unexpected control keepalive response");return;}
         last_heartbeat_reply=now;
         if(view.state==OFT_UDP_ENABLE){
             arm_pending=true;arm_zero_count=0;arm_due=now;arm_settle=0;deadline=arm_due+2500000;
@@ -536,14 +549,14 @@ static void manager(void *unused)
                     oft_p3_command_t cmd=action==OFT_SHUTTER_PHOTO?OFT_P3_PHOTO:action==OFT_SHUTTER_START?OFT_P3_RECORD_START:OFT_P3_RECORD_STOP;
                     uint16_t seq;shutter_write_authorized=true;bool sent=profile(cmd,0,0,&seq);shutter_write_authorized=false;
                     if(sent){oft_shutter_begin(&shutter,action,seq,now);shutter_cooldown=now+750000;}
-                    portENTER_CRITICAL(&mux);strlcpy(view.shutter_detail,sent?"":"Not sent",sizeof(view.shutter_detail));portEXIT_CRITICAL(&mux);
+                    portENTER_CRITICAL(&mux);strlcpy(view.shutter_detail,sent?"":"Not sent",sizeof(view.shutter_detail));view.shutter_news++;portEXIT_CRITICAL(&mux);
                 }
             }
             oft_shutter_observe(&shutter,view.camera,now);
             if(shutter.result){
                 int result=shutter.result;shutter.result=0;
-                const char *detail=result==-1?"No answer: check the Pocket 3":result<0?"The Pocket 3 refused":shutter.action==OFT_SHUTTER_PHOTO?"Photo taken":"";
-                portENTER_CRITICAL(&mux);strlcpy(view.shutter_detail,detail,sizeof(view.shutter_detail));portEXIT_CRITICAL(&mux);
+                const char *detail=result==-1?"No answer: check the Pocket 3":result<0?"The Pocket 3 refused":shutter.action!=OFT_SHUTTER_PHOTO?"":settings.values.timer?"Photo timer started":"Photo taken";
+                portENTER_CRITICAL(&mux);strlcpy(view.shutter_detail,detail,sizeof(view.shutter_detail));view.shutter_news++;portEXIT_CRITICAL(&mux);
                 wake_ui();
             }
             if(deadline&&now>=deadline)close_session(true,"UDP startup response timeout");
@@ -569,7 +582,7 @@ static void manager(void *unused)
                     oft_control_stop(&control,false,now,control_send,NULL);
                     if(control.state==OFT_CONTROL_FAULT){close_session(true,"Cannot stop before action");continue;}
                     if(!profile(action?OFT_P3_FLIP:OFT_P3_RECENTER,0,0,&action_sequence)){close_session(true,"Action send failed");continue;}
-                    action_is_center=action==0;yaw_anchor.pending=false;
+                    control.zeros_due=0;action_is_center=action==0;yaw_anchor.pending=false;
                     action_pending=true;action_deadline=now+1500000;action_cooldown=now+2000000;
                 }
             }

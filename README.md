@@ -23,14 +23,15 @@ To test either app: `cd <app>/sim && make && ./test.py`
 
 A touch doesn't wake the screen. Settings is also at the top of Home. What it changes goes back to normal at 21:00 and 07:00, and when it is switched off or changes apps. The normal values are in `home-assistant-remote/app/ui.c`: 60% by day, 25% from 21:00, 5% from midnight to 07:00, screen off after 15 s, vibration on.
 
-In the Pocket 3 remote AI records or takes a photo, and BOOT only lists the apps, when held. Without a camera it sleeps after three minutes.
+In the Pocket 3 remote AI records or takes a photo. Held, it switches between photo and video, or does what you pick in Settings: turn around, center, or joystick and tilting. BOOT opens Settings there too: brightness, which it remembers, that choice, how to steer, and disconnect. Without a camera it sleeps after three minutes.
 
 ## The Pocket 3
 
 On the camera, set Settings > Wireless Connection > Wi-Fi Frequency to 2.4 GHz, the only band the Mosaico has, and close DJI Mimo. Then turn the camera on near the Mosaico. The first time, tap Confirm on the camera; after that it connects by itself. The camera hands over its Wi-Fi password each time, so there is nothing to type and nothing to lose. The home Wi-Fi and token stay where they are.
 
-- Joystick: drag from the middle, let go to stop. Three bars: photo or video, zoom, size, speed, center, turn around.
-- Tilt, in the same menu: hold the disc for a second, then tilt the Mosaico to aim.
+- Joystick: put a finger anywhere on it and drag; further is faster, and letting go stops. Or pick Tilting in Settings: hold the disc for a second, then tilt the Mosaico to aim.
+- Three bars: photo or video, zoom, exposure, size, frame rate, color, warmth, focus, photo timer, gimbal mode and speed, center, turn around. The camera remembers what you set, D-Log M included.
+- Portrait or landscape is the camera's own choice, by turning its screen. The sizes and zoom follow it.
 - The picture is a picture or two a second, for framing.
 
 ## Your home

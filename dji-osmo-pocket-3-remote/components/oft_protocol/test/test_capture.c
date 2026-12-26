@@ -12,15 +12,20 @@ static void test_camera_mode_and_stale_state(void)
     p[57]=0x17;oft_capture_status(&f,100,&s);TEST_ASSERT_EQUAL(OFT_SHUTTER_NONE,oft_capture_select(s,100));
     f.payload_size=57;TEST_ASSERT_FALSE(oft_capture_status(&f,100,&s));
 }
-static void test_physical_button_debounce_and_boot_hold(void)
+static void test_button_click_hold_and_bounce(void)
 {
     oft_button_filter_t b={.blocked=true};
-    TEST_ASSERT_FALSE(oft_button_step(&b,true,0));TEST_ASSERT_FALSE(oft_button_step(&b,true,100000));
-    TEST_ASSERT_FALSE(oft_button_step(&b,false,110000));TEST_ASSERT_FALSE(oft_button_step(&b,false,160000));
-    TEST_ASSERT_FALSE(oft_button_step(&b,true,200000));TEST_ASSERT_FALSE(oft_button_step(&b,true,239999));
-    TEST_ASSERT_TRUE(oft_button_step(&b,true,240000));TEST_ASSERT_FALSE(oft_button_step(&b,true,2000000));
-    TEST_ASSERT_FALSE(oft_button_step(&b,false,2100000));TEST_ASSERT_FALSE(oft_button_step(&b,true,2110000));
-    TEST_ASSERT_FALSE(oft_button_step(&b,true,2200000)); // Release bounce cannot rearm.
+    #define STEP(want,down,ms) TEST_ASSERT_EQUAL(want,oft_button_step(&b,down,(ms)*1000LL))
+    STEP(OFT_BUTTON_NONE,true,0);STEP(OFT_BUTTON_NONE,true,900);         // Held since the start counts as neither.
+    STEP(OFT_BUTTON_NONE,false,910);STEP(OFT_BUTTON_NONE,false,960);
+    STEP(OFT_BUTTON_NONE,true,1000);STEP(OFT_BUTTON_NONE,true,1040);
+    STEP(OFT_BUTTON_NONE,false,1200);STEP(OFT_BUTTON_NONE,false,1239);STEP(OFT_BUTTON_CLICK,false,1240);STEP(OFT_BUTTON_NONE,false,1300);
+    STEP(OFT_BUTTON_NONE,true,2000);STEP(OFT_BUTTON_NONE,true,2050);
+    STEP(OFT_BUTTON_NONE,false,2200);STEP(OFT_BUTTON_NONE,true,2210);    // A bounce neither clicks nor starts the hold again.
+    STEP(OFT_BUTTON_NONE,true,2499);STEP(OFT_BUTTON_HELD,true,2500);STEP(OFT_BUTTON_NONE,true,4000);
+    STEP(OFT_BUTTON_NONE,false,4100);STEP(OFT_BUTTON_NONE,false,4200);
+    STEP(OFT_BUTTON_NONE,true,5000);STEP(OFT_BUTTON_NONE,false,5030);STEP(OFT_BUTTON_NONE,false,5100);
+    #undef STEP
 }
 static void test_shutter_reply_timeout_and_policy(void)
 {
@@ -38,4 +43,4 @@ static void test_shutter_reply_timeout_and_policy(void)
     TEST_ASSERT_FALSE(oft_p3_allowed(raw,n,true,true));TEST_ASSERT_FALSE(oft_p3_allowed(raw,n,false,false));
 }
 void oft_capture_selftests(void)
-{RUN_TEST(test_camera_mode_and_stale_state);RUN_TEST(test_physical_button_debounce_and_boot_hold);RUN_TEST(test_shutter_reply_timeout_and_policy);}
+{RUN_TEST(test_camera_mode_and_stale_state);RUN_TEST(test_button_click_hold_and_bounce);RUN_TEST(test_shutter_reply_timeout_and_policy);}
