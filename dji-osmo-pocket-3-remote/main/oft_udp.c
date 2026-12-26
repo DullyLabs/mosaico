@@ -163,7 +163,7 @@ static bool profile(oft_p3_command_t cmd,int yaw,int pitch,uint16_t *seq_out)
 static bool setting_send(oft_setting_action_t c,unsigned a,unsigned b,uint16_t *seq)
 {
     uint8_t raw[100];uint16_t id=duml_counter;
-    size_t n=c==OFT_SET_MIC?oft_settings_build_mic(&settings.values,a,id,raw,sizeof(raw)):oft_settings_build(c,a,b,id,raw,sizeof(raw));
+    size_t n=OFT_SETS_MIC(c)?oft_settings_build_mic(&settings.values,c,a,id,raw,sizeof(raw)):oft_settings_build(c,a,b,id,raw,sizeof(raw));
     if(!n||!oft_settings_allowed(raw,n)||!enabled||view.state!=OFT_UDP_READY)return false;
     if(!send_duml(raw,n))return false;
     if(seq)*seq=id;
@@ -196,8 +196,8 @@ static void setting_observed(int64_t now)
 static bool setting_start(oft_setting_action_t c,unsigned a,unsigned b,int64_t now)
 {
     uint16_t seq;setting_send_due=now+100000; // <=10Hz, one pending SET, latest slider input only
-    /* The gain goes into the camera's newest block, so that is read first. */
-    if(!(c==OFT_SET_MIC?setting_send(OFT_GET_MIC,0,0,&seq):setting_send(c,a,b,&seq)))return false;
+    /* Gain and mute go into the camera's newest block, so that is read first. */
+    if(!(OFT_SETS_MIC(c)?setting_send(OFT_GET_MIC,0,0,&seq):setting_send(c,a,b,&seq)))return false;
     if(c==OFT_SET_TRACK)untracks=0;
     if(c==OFT_SET_GIMBAL)action_cooldown=now+2000000; // it recenters, as an action does
     setting_tx=(typeof(setting_tx)){.active=true,.action=c,.a=a,.b=b,.sequence=seq,.at=now};
@@ -210,10 +210,10 @@ static void mic_received(const oft_duml_frame_t *f)
     if(!setting_tx.queried&&answers(f,0xa0,setting_tx.sequence)){
         setting_tx.queried=true;
         if(!settings.values.mic_valid)setting_complete(false,"The Pocket 3 refused");
-        else if(!setting_send(OFT_SET_MIC,setting_tx.a,0,&setting_tx.verify_sequence))setting_complete(false,"Not sent");
+        else if(!setting_send(setting_tx.action,setting_tx.a,0,&setting_tx.verify_sequence))setting_complete(false,"Not sent");
     }else if(setting_tx.queried&&answers(f,0x9f,setting_tx.verify_sequence)){
         if(!f->payload_size||f->payload[0]){setting_complete(false,"The Pocket 3 refused");return;}
-        portENTER_CRITICAL(&mux);oft_settings_accepted(&settings.values,OFT_SET_MIC,setting_tx.a,0,0);portEXIT_CRITICAL(&mux);
+        portENTER_CRITICAL(&mux);oft_settings_accepted(&settings.values,setting_tx.action,setting_tx.a,0,0);portEXIT_CRITICAL(&mux);
         setting_complete(true,"");
     }
 }
@@ -233,7 +233,7 @@ static void settings_received(const oft_duml_frame_t *f,int64_t now)
         }
         portENTER_CRITICAL(&mux);oft_settings_observe(&settings.values,f,now);portEXIT_CRITICAL(&mux);
     }
-    if(setting_tx.active&&setting_tx.action==OFT_SET_MIC){mic_received(f);return;}
+    if(setting_tx.active&&OFT_SETS_MIC(setting_tx.action)){mic_received(f);return;}
     if(setting_tx.active&&f->receiver==2&&(f->flags==0x80||f->flags==0xc0)){
         uint8_t raw[100];oft_duml_frame_t wanted;size_t n=oft_settings_build(setting_tx.action,setting_tx.a,setting_tx.b,setting_tx.sequence,raw,sizeof(raw));
         if(!n||!oft_duml_decode(raw,n,&wanted)||f->sender!=wanted.receiver||f->cmd_set!=wanted.cmd_set)return;

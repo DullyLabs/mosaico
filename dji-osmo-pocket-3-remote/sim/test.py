@@ -75,13 +75,21 @@ TESTS = [
     ("the black beside a portrait picture tracks nothing", "portrait 1\n" + PICTURE + "tap 100 143\n", []),
     ("tracking", PICTURE + "track 700 500 200 300\nwait 150\n", []),
     ("tracks another", PICTURE + "track 700 500 200 300\nwait 150\ntap 240 143\n", [track(499, 499, 186, 332)]),
-    ("stops tracking", PICTURE + "track 700 500 200 300\nwait 150\ntap 32 204\nwait 150\ntap 32 204\n", ["stop tracking"]),
+    ("stops tracking", PICTURE + "track 700 500 200 300\nwait 150\ntap 32 78\nwait 150\ntap 32 78\n", ["stop tracking"]),
     ("tracks while recording", "recording 1\n" + PICTURE + "tap 240 143\n", [track(499, 499, 186, 332)]),
     ("the joystick takes over", PICTURE + "track 700 500 200 300\nwait 150\npress 240 362\nmove 300 362\nrelease\n", ["stop tracking"]),
-    ("stops tracking while something else is under way", "recording 1\n" + PICTURE + "track 700 500 200 300\nwait 150\ntap 32 204\n", ["stop tracking"]),
+    ("stops tracking while something else is under way", "recording 1\n" + PICTURE + "track 700 500 200 300\nwait 150\ntap 32 78\n", ["stop tracking"]),
     ("an old picture tracks nothing", PICTURE + "wait 2500\ntap 240 143\n", []),
     ("time-plenty", "card 200000\n" + READY + "picture\nwait 200\n", []),
     ("no picture, nothing to track", READY + "tap 240 143\n", []),
+    ("center beside the picture", READY + "picture\nwait 150\ntap 32 212\nwait 100\n", ["center"]),
+    ("turn beside the picture", READY + "picture\nwait 150\ntap 448 212\nwait 100\n", ["turn 180"]),
+    ("everything beside the picture", "mic 0\ncard 14216\n" + PICTURE + "track 500 500 200 300\nwait 150\n", []),
+    ("everything while recording", "mic 0\nportrait 1\ncard 14216\n" + PICTURE + "recording 1\nrecorded 754\nwait 150\ntap 414 446\nwait 100\n", []),
+    ("mutes", "mic 0\n" + PICTURE + "tap 414 446\nwait 150\n", ["set 35 1 0"]),
+    ("muted", "mic 0\nmuted\n" + PICTURE, []),
+    ("and unmutes", "mic 0\nmuted\n" + PICTURE + "tap 414 446\nwait 150\n", ["set 35 0 0"]),
+    ("no microphone button for a photo", "mic 0\nmode photo\n" + PICTURE + "tap 414 446\nwait 150\n", []),
     ("microphone", "mic 3\n" + MENU, []),
     ("quieter", "mic 3\n" + MENU + "tap 10 266\nwait 150\n", ["set 34 0 0"]),
     ("louder", "mic 0\n" + MENU + "press 240 266\nmove 257 266\nmove 290 266\nrelease\nwait 150\n", ["set 34 12 0", "set 34 13 0", "set 34 15 0"]),
@@ -165,6 +173,16 @@ def steering():
     if held[-1] != ("0.00", "0.00", "off") or [line[2] for line in held].count("off") != 1: problems.append(f"apps while steering: {held}")
     under = [line for line in run(READY + "press 240 362\nmove 300 280\nhold\nwait 100\nrelease\nwait 100\n" + HOME_APP + "wait 600\n") if "steer" not in line]
     if under != ["disconnect", "switch app 0", "scan"]: problems.append(f"the steering finger closed the list: {under}")
+    timed = "ble 2 0\nwait 1300\nble 7 0\nwait 250\nudp 4\nwait 250\n"
+    usual = {"took0": "5", "took1": "22"}
+    if (first := run(timed)) != ["remember took0 2", "remember took_next 1"]: problems.append(f"the first connection's time: {first}")
+    if (last := run(timed, took_next="4")) != ["remember took4 2", "remember took_next 0"]: problems.append(f"the fifth one's time: {last}")
+    if (asked := run("ble 2 0\nwait 250\nble 5 0\nwait 250\nble 7 0\nwait 250\nudp 4\nwait 250\n")): problems.append(f"timed a wait for a tap on the camera: {asked}")
+    if (missed := run("ble 2 0\nwait 250\nble 9 0\nwait 250\n")) and any("took" in line for line in missed): problems.append(f"timed a failure: {missed}")
+    if SHOTS:
+        run("ble 2 0\nwait 1200\n", SHOTS / "counting-down.png", **usual)
+        run("ble 7 0\nwait 1200\n", SHOTS / "longer-than-usual.png", took0="1")
+        run("ble 5 0\nwait 250\nble 7 0\nwait 250\n", SHOTS / "connecting-after-the-tap.png", **usual)
     gone = run(READY + "ai\n", hold_ai="4")
     if gone != ["set 22 5 0"]: problems.append(f"a saved Hold AI choice that no longer exists: {gone}")
     return problems
@@ -176,5 +194,5 @@ with ThreadPoolExecutor(6) as pool:
     problems = [p for p in pool.map(check, TESTS) if p] + stick.result()
 protocol = subprocess.run([HERE / "build/protocol"], capture_output=True, text=True)
 print(protocol.stdout, end="")
-print(*problems, f"{len(TESTS) + 10} screen checks, {len(problems)} failed", sep="\n")
+print(*problems, f"{len(TESTS) + 14} screen checks, {len(problems)} failed", sep="\n")
 sys.exit(bool(problems) or protocol.returncode)

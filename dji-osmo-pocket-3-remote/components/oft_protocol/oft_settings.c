@@ -139,10 +139,11 @@ size_t oft_settings_build(oft_setting_action_t c,unsigned a,unsigned b,uint16_t 
     }
     return oft_duml_encode(out,cap,2,receiver,seq,0x40,set,id,p,n);
 }
-size_t oft_settings_build_mic(const oft_settings_state_t *s,unsigned a,uint16_t seq,uint8_t *out,size_t cap)
+size_t oft_settings_build_mic(const oft_settings_state_t *s,oft_setting_action_t c,unsigned a,uint16_t seq,uint8_t *out,size_t cap)
 {
-    if(!s->mic_valid||a>2*OFT_MIC_ZERO)return 0;
-    uint8_t p[sizeof(s->mic_block)];memcpy(p,s->mic_block,sizeof(p));p[19]=(uint8_t)((int)a-OFT_MIC_ZERO);
+    if(!s->mic_valid||a>(c==OFT_SET_MUTE?1:2*OFT_MIC_ZERO))return 0;
+    uint8_t p[sizeof(s->mic_block)];memcpy(p,s->mic_block,sizeof(p));
+    if(c==OFT_SET_MUTE)p[17]=a?0x92:0x90;else p[19]=(uint8_t)((int)a-OFT_MIC_ZERO);
     return oft_duml_encode(out,cap,2,1,seq,0x40,2,0x9f,p,sizeof(p));
 }
 bool oft_settings_allowed(const uint8_t *raw,size_t n)
@@ -183,6 +184,7 @@ void oft_settings_accepted(oft_settings_state_t *s,oft_setting_action_t c,unsign
     case OFT_SET_TILT_LOCK:s->tilt_locked=a;break;
     case OFT_SET_GIMBAL_SPEED:s->gimbal_speed=a;s->gimbal_speed_valid=true;break;
     case OFT_SET_MIC:s->mic=(int)a-OFT_MIC_ZERO;break;
+    case OFT_SET_MUTE:s->mic_muted=a;break;
     case OFT_SET_TRACK:
         s->tracking=a||b;s->track_found=false;
         if(s->tracking){s->box=(oft_box_t){a>>16,a,b>>16,b};s->box_us=s->track_asked_us=now;s->track_stopped_us=0;}
@@ -225,14 +227,14 @@ void oft_settings_gimbal(oft_settings_state_t *s,const oft_duml_frame_t *f)
 }
 bool oft_settings_can_set(const oft_settings_state_t *s,oft_camera_state_t cam,oft_setting_action_t c,unsigned a,unsigned b,int64_t now)
 {
-    if(!s||!cam.valid||(cam.recording&&c!=OFT_SET_ZOOM&&c!=OFT_SET_EV&&(c<OFT_SET_TILT_LOCK||c==OFT_SET_MIC))||cam.transition||cam.playback||now<cam.updated_us||now-cam.updated_us>2000000)return false;
+    if(!s||!cam.valid||(cam.recording&&c!=OFT_SET_ZOOM&&c!=OFT_SET_EV&&(c<OFT_SET_TILT_LOCK||OFT_SETS_MIC(c)))||cam.transition||cam.playback||now<cam.updated_us||now-cam.updated_us>2000000)return false;
     if(c==OFT_SET_MODE)return (a==1||a==5)&&!b;
     if(c==OFT_SET_VIDEO)return cam.mode==OFT_CAPTURE_VIDEO&&s->video_valid&&oft_settings_video_pair(s,a,b);
     if(c==OFT_SET_ZOOM){unsigned resolution=cam.mode==OFT_CAPTURE_PHOTO?(s->photo_valid&&s->photo_aspect==1?0x10:0):s->resolution;
         return (s->video_valid||cam.mode==OFT_CAPTURE_PHOTO)&&s->lens_valid&&a>=217&&a<=217*oft_settings_zoom_max(cam.raw_mode,resolution)/100&&!b;}
     if(c==OFT_SET_COLOR)return cam.mode==OFT_CAPTURE_VIDEO;
     if(c==OFT_SET_TIMER)return cam.mode==OFT_CAPTURE_PHOTO;
-    if(c==OFT_SET_MIC)return cam.mode==OFT_CAPTURE_VIDEO&&s->mic_valid&&a<=2*OFT_MIC_ZERO&&!b;
+    if(OFT_SETS_MIC(c))return cam.mode==OFT_CAPTURE_VIDEO&&s->mic_valid&&a<=(c==OFT_SET_MUTE?1:2*OFT_MIC_ZERO)&&!b;
     if(c>=OFT_SET_EV&&c<=OFT_SET_TRACK)return true;
     // P3 GET13 returned size0/default and aspect3. Keep size unchanged; only
     // its supported still aspects1(16:9) /3(square), not arbitrary size buckets.

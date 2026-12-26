@@ -15,10 +15,12 @@
 
 enum { PICTURE_X = (SIZE - OFT_VIDEO_WIDTH) / 2, PICTURE_Y = 44, STICK = 216, KNOB = 84,
        REST = 12, FULL = 78,            // px from where the finger landed: still, and top speed
-       SHUTTER = 100, NO_ZOOM = 217,                   // the lens position for 1x
+       SHUTTER = 100, ICON = 60, NO_ZOOM = 217,                   // the lens position for 1x
        EV_SPAN = 3,                 // Decision: exposure stops at +1 and -1, in the camera's thirds: more is never used, and few steps are easier to hit
        LEAST = 32,                  // px of a dragged box: the camera wants 9% of the picture, and less is a tap
-       TRIES = 3, RETRY_MS = 2000, SAID_MS = 3000 };
+       TRIES = 3, RETRY_MS = 2000, SAID_MS = 3000,
+       TIMES = 5, ODD = 60 };       // connections remembered, and the seconds from which one was trouble and is not
+
 #define ON HEX(0x1D5F8A)
 #define RECORD HEX(0xE5342B)
 #define TRACKED HEX(0x4CD964)
@@ -29,7 +31,7 @@ static struct {
     page_t page, under_settings, under_apps;
     int brightness, hold_ai;
     lv_obj_t *screen, *title, *detail, *retry;
-    lv_obj_t *battery, *camera, *recording, *left, *picture, *frame, *stop, *empty, *note, *note_text, *stick, *knob, *hint, *shutter;
+    lv_obj_t *battery, *camera, *recording, *left, *picture, *frame, *stop, *moves[2], *mic, *empty, *note, *note_text, *stick, *knob, *hint, *shutter;
     lv_obj_t *cards[9], *texts[9], *fills[5];
     struct { oft_setting_action_t action; int a, b; } offers[9];       // a choice page's
     int offered, choosing;
@@ -40,7 +42,10 @@ static struct {
     // Connecting again by itself, unless told to disconnect.
     bool stay, leaving;
     int tries, next_app;
-    uint32_t tried_at, left_at, said_at, framed_at;
+    // The connection being made, and the longest of the last few in seconds, or 0.
+    bool timing, usual_way;
+    int usual;
+    uint32_t timed_at, tried_at, left_at, said_at, framed_at;
     char said[64];
     oft_input_t input;
 } ui = {.percent = -1};
@@ -173,22 +178,29 @@ static void build_note(int y, lv_opa_t opacity) {
     lv_obj_center(ui.note_text = text(ui.note, &text24, TEXT, ""));
 }
 
-// Words in the space beside the picture.
-static lv_obj_t *beside(int x) {
-    lv_obj_t *label = text(ui.screen, &text24, DIM, "");
-    lv_obj_set_width(label, PICTURE_X);
+static lv_obj_t *centered(const lv_font_t *font, int x, int y, int w) {
+    lv_obj_t *label = text(ui.screen, font, DIM, "");
+    lv_obj_set_width(label, w);
     lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_set_pos(label, x, PICTURE_Y + 4);
+    lv_obj_set_pos(label, x, y);
     return label;
 }
+static lv_obj_t *icon(int x, int y, int size, const char *name, lv_event_cb_t tapped, intptr_t data) {
+    lv_obj_t *disc = button(ui.screen, x, y, size, size, LV_RADIUS_CIRCLE, CARD, tapped, data);
+    lv_obj_center(text(disc, &icons32, TEXT, name));
+    return disc;
+}
+static void tap_move(lv_event_t *e) {
+    if (oft_udp_action((intptr_t)lv_event_get_user_data(e)) && ui.page != LIVE) show(LIVE);
+}
+static void tap_mic(lv_event_t *e) { oft_udp_setting(OFT_SET_MUTE, !set.values.mic_muted, 0); }
 
 static void build_live(void) {
     ui.battery = text(ui.screen, &text24, DIM, "");
     lv_obj_set_pos(ui.battery, 40, 8);
     ui.camera = text(ui.screen, &text24, DIM, "");
     lv_obj_align(ui.camera, LV_ALIGN_TOP_RIGHT, -40, 8);
-    ui.recording = beside(0);
-    ui.left = beside(SIZE - PICTURE_X);
+    ui.left = centered(&text24, SIZE - PICTURE_X, PICTURE_Y + 4, PICTURE_X);
     ui.empty = box(ui.screen, PICTURE_X, PICTURE_Y, OFT_VIDEO_WIDTH, OFT_VIDEO_HEIGHT, 0, CARD);
     lv_obj_center(text(ui.empty, &text24, DIM, ""));
     ui.picture = lv_image_create(ui.screen);
@@ -201,8 +213,9 @@ static void build_live(void) {
     lv_obj_set_style_border_width(ui.frame, 3, 0);
     lv_obj_set_style_border_color(ui.frame, TRACKED, 0);
     show_if(ui.frame, false);
-    ui.stop = button(ui.screen, 2, PICTURE_Y + OFT_VIDEO_HEIGHT - 76, 60, 76, 20, CARD, stop_tracking, 0);
+    ui.stop = button(ui.screen, 2, PICTURE_Y + 4, ICON, ICON, LV_RADIUS_CIRCLE, CARD, stop_tracking, 0);
     lv_obj_center(text(ui.stop, &text30, TRACKED, "X"));
+    for (int i = 0; i < 2; i++) ui.moves[i] = icon(i ? SIZE - 2 - ICON : 2, PICTURE_Y + OFT_VIDEO_HEIGHT - ICON, ICON, i ? ICON_AROUND : ICON_CENTER, tap_move, i);
     build_note(PICTURE_Y + OFT_VIDEO_HEIGHT - 38, LV_OPA_70);
 
     ui.stick = box(ui.screen, (SIZE - STICK) / 2, 254, STICK, STICK, LV_RADIUS_CIRCLE, CARD);
@@ -223,6 +236,8 @@ static void build_live(void) {
     lv_obj_set_style_border_color(ring, TEXT, 0);
     ui.shutter = box(ring, 0, 0, 74, 74, 37, RECORD);
     lv_obj_center(ui.shutter);
+    ui.recording = centered(&text30, SIZE - 16 - SHUTTER, 268, SHUTTER);
+    ui.mic = icon(SIZE - 16 - (SHUTTER + 52) / 2, 420, 52, ICON_MIC, tap_mic, 0);
 }
 
 static void say(const char *words) {
@@ -265,9 +280,15 @@ static void refresh_live(void) {
 
     bool fresh = udp.camera.valid && now - udp.camera.updated_us < 2000000, recording = fresh && udp.camera.recording;
     int spent = udp.camera.recorded_s, left = udp.camera.left_s;
-    snprintf(words, sizeof words, !recording ? "" : !spent ? "REC" : spent < 6000 ? "REC\n%d:%02d" : "REC\n%dh%02d", spent < 6000 ? spent / 60 : spent / 3600, spent < 6000 ? spent % 60 : spent / 60 % 60);
+    snprintf(words, sizeof words, !recording ? "" : !spent ? "REC" : spent < 6000 ? "%d:%02d" : "%dh%02d", spent < 6000 ? spent / 60 : spent / 3600, spent < 6000 ? spent % 60 : spent / 60 % 60);
     set_text(ui.recording, words);
     set_text_color(ui.recording, RECORD);
+    for (int i = 0; i < 2; i++) set_enabled(ui.moves[i], !udp.action_busy);
+    bool muted = set.values.mic_muted;
+    show_if(ui.mic, fresh && !photo() && set.values.mic_valid);
+    set_enabled(ui.mic, !recording);
+    set_text(lv_obj_get_child(ui.mic, 0), muted ? ICON_MUTED : ICON_MIC);
+    set_text_color(lv_obj_get_child(ui.mic, 0), muted ? BAD : TEXT);
     snprintf(words, sizeof words, !fresh || photo() || !udp.camera.card ? "" : left < 6000 ? "%d\nmin\nleft" : left < 36000 ? "%dh%02d\nleft" : "%dh\nleft", left < 6000 ? left / 60 : left / 3600, left / 60 % 60);
     set_text(ui.left, words);
     set_text_color(ui.left, left < 300 ? BAD : DIM);
@@ -330,10 +351,6 @@ static int widest_zoom(void) {
 
 static void tap_mode(lv_event_t *e) { oft_udp_setting(OFT_SET_MODE, (intptr_t)lv_event_get_user_data(e), 0); }
 static void tap_open(lv_event_t *e) { show((page_t)(intptr_t)lv_event_get_user_data(e)); }
-
-static void tap_move(lv_event_t *e) {
-    if (oft_udp_action((intptr_t)lv_event_get_user_data(e))) show(LIVE);
-}
 
 // The place of the finger on a slider from `low` to `high`, or -1 when it is not dragging it.
 static int drag(lv_event_t *e, int low, int high) {
@@ -567,13 +584,40 @@ static bool failed(void) {
            (ble.state == OFT_BLE_READY && (wifi.state == OFT_NETWORK_FAULT || udp.state == OFT_UDP_FAULT));
 }
 
+static const char *const took[TIMES] = {"took0", "took1", "took2", "took3", "took4"};
+
+// From finding the camera to its picture. One that waited for a tap on the camera says nothing about the next.
+static void time_connection(void) {
+    bool there = udp.state == OFT_UDP_READY, under_way = ble.state >= OFT_BLE_CONNECTING && ble.state <= OFT_BLE_READY && !failed();
+    if (ui.timing && there && ui.usual_way) {
+        int seconds = (lv_tick_elaps(ui.timed_at) + 999) / 1000, next = recall("took_next", 0) % TIMES;
+        if (seconds < ODD) {
+            remember(took[next], seconds);
+            remember("took_next", (next + 1) % TIMES);
+        }
+    }
+    if (there || !under_way) { ui.timing = false; return; }
+    if (!ui.timing) {
+        ui.timing = ui.usual_way = true;
+        ui.timed_at = lv_tick_get();
+        ui.usual = 0;
+        for (int i = 0; i < TIMES; i++) ui.usual = LV_MAX(ui.usual, recall(took[i], 0));
+    }
+    if (ble.state == OFT_BLE_CONFIRM) ui.usual_way = false;
+}
+
 static void refresh_connect(void) {
-    char words[64];
+    char words[64], counting[40] = "Connecting\u2026";
     bool gave_up = failed() && (ui.stay || ui.tries >= TRIES), choosing = ble.state == OFT_BLE_SCANNING && ble.choice_count;
     snprintf(words, sizeof words, ui.percent < 0 ? "" : ui.charging ? "Charging %d%%" : "Remote %d%%", ui.percent);
     set_text(ui.battery, words);
+    if (ui.timing && ui.usual_way && ui.usual) {
+        int left = ui.usual - (int)(lv_tick_elaps(ui.timed_at) / 1000);
+        if (left > 0) snprintf(counting, sizeof counting, "Connecting\u2026 %d s", left);
+        else strcpy(counting, "Taking longer than usual");
+    }
     // Decision: said on every connect, not only after a failure: on 5.8 GHz the Mosaico cannot see the camera, and it looked stuck.
-    const char *title = "Connecting\u2026", *detail = "If it stays here, set the Pocket 3's Wi-Fi Frequency to 2.4 GHz";
+    const char *title = counting, *detail = "If it stays here, set the Pocket 3's Wi-Fi Frequency to 2.4 GHz";
     if (gave_up && ui.stay) { title = "Disconnected"; detail = ""; }
     else if (gave_up) { title = "Could not connect"; detail = udp.state == OFT_UDP_FAULT ? udp.detail : wifi.state == OFT_NETWORK_FAULT ? "On the Pocket 3, open Settings, Wireless Connection, Wi-Fi Frequency and choose 2.4 GHz" : ble.detail; }
     else if (choosing) { title = "Choose your Pocket 3"; detail = ""; }
@@ -785,6 +829,7 @@ void ui_poll(void) {
     oft_udp_settings_snapshot(&set);
     oft_video_snapshot(&video);
     keep_connected();
+    time_connection();
     bool ready = udp.state == OFT_UDP_READY;
     if (ready != (base() != CONNECT)) {
         lv_display_trigger_activity(NULL);

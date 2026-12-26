@@ -182,13 +182,16 @@ static void test_settings_microphone(void)
     /* What a Pocket 3 with a DJI Mic 2 answered OpenPocket. */
     uint8_t heard[28]={0,0xc0,4,0x1d,5,0,0,0,0,16,0,0,0,0,1,1,1,50,0x90,0,0,0,0,0x90},raw[100];
     oft_duml_frame_t f={.sender=1,.receiver=2,.cmd_set=2,.cmd_id=0xa0,.flags=0x80,.payload=heard,.payload_size=28},out;oft_settings_state_t s={0};
-    TEST_ASSERT_EQUAL_UINT(0,oft_settings_build_mic(&s,12,1,raw,sizeof(raw)));   /* never a block of its own */
+    TEST_ASSERT_EQUAL_UINT(0,oft_settings_build_mic(&s,OFT_SET_MIC,12,1,raw,sizeof(raw)));   /* never a block of its own */
     TEST_ASSERT_TRUE(oft_settings_mic(&s,&f));TEST_ASSERT_TRUE(s.mic==0&&!s.mic_muted);
-    size_t n=oft_settings_build_mic(&s,9,7,raw,sizeof(raw));TEST_ASSERT_TRUE(oft_settings_allowed(raw,n));TEST_ASSERT_TRUE(oft_duml_decode(raw,n,&out));
+    size_t n=oft_settings_build_mic(&s,OFT_SET_MIC,9,7,raw,sizeof(raw));TEST_ASSERT_TRUE(oft_settings_allowed(raw,n));TEST_ASSERT_TRUE(oft_duml_decode(raw,n,&out));
     uint8_t want[27];memcpy(want,heard+1,27);want[19]=(uint8_t)-3;
     TEST_ASSERT_EQUAL_UINT8(0x9f,out.cmd_id);TEST_ASSERT_EQUAL_UINT(27,out.payload_size);TEST_ASSERT_EQUAL_MEMORY(want,out.payload,27);
-    TEST_ASSERT_EQUAL_UINT(0,oft_settings_build_mic(&s,25,7,raw,sizeof(raw)));
+    TEST_ASSERT_EQUAL_UINT(0,oft_settings_build_mic(&s,OFT_SET_MIC,25,7,raw,sizeof(raw)));
+    n=oft_settings_build_mic(&s,OFT_SET_MUTE,1,7,raw,sizeof(raw));TEST_ASSERT_TRUE(oft_settings_allowed(raw,n));TEST_ASSERT_TRUE(oft_duml_decode(raw,n,&out));
+    memcpy(want,heard+1,27);want[17]=0x92;TEST_ASSERT_EQUAL_MEMORY(want,out.payload,27);TEST_ASSERT_EQUAL_UINT(0,oft_settings_build_mic(&s,OFT_SET_MUTE,2,7,raw,sizeof(raw)));
     oft_camera_state_t cam={.mode=OFT_CAPTURE_VIDEO,.raw_mode=1,.valid=true,.updated_us=100};
+    TEST_ASSERT_TRUE(oft_settings_can_set(&s,cam,OFT_SET_MUTE,1,0,100));TEST_ASSERT_FALSE(oft_settings_can_set(&s,cam,OFT_SET_MUTE,2,0,100));
     TEST_ASSERT_TRUE(oft_settings_can_set(&s,cam,OFT_SET_MIC,24,0,100));cam.recording=true;TEST_ASSERT_FALSE(oft_settings_can_set(&s,cam,OFT_SET_MIC,24,0,100));
     heard[18]=0x92;TEST_ASSERT_TRUE(oft_settings_mic(&s,&f));TEST_ASSERT_TRUE(s.mic_muted);
     heard[18]=0xff;TEST_ASSERT_FALSE(oft_settings_mic(&s,&f));TEST_ASSERT_FALSE(s.mic_valid);   /* another layout: hands off */

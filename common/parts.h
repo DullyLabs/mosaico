@@ -3,7 +3,7 @@
 #include <lvgl.h>
 
 LV_FONT_DECLARE(text24) LV_FONT_DECLARE(text30) LV_FONT_DECLARE(text44) LV_FONT_DECLARE(digits108)
-LV_FONT_DECLARE(icons40) LV_FONT_DECLARE(icons56)
+LV_FONT_DECLARE(icons32) LV_FONT_DECLARE(icons40) LV_FONT_DECLARE(icons56)
 
 enum { SIZE = 480, EDGE = 8, WIDE = SIZE - 2 * EDGE, TOP = 100 };
 #define HEX(c) lv_color_hex(c)

@@ -18,6 +18,8 @@ For switching apps, shared buttons, building, flashing and license, see the [mai
 4. Turn the Pocket 3 on near the Mosaico.
 5. The first time, tap Confirm on the Pocket 3. After that it connects by itself.
 
+While connecting, the Mosaico counts down from the longest of its last five connections, then says when this one is taking longer than usual.
+
 The camera hands over its Wi-Fi password each time, so there is nothing to type. Your home Wi-Fi and Home Assistant token stay where they are.
 
 ## Using it
@@ -38,10 +40,11 @@ Shared buttons (POWER, holding BOOT for apps, waking with AI) are in the [main R
 |---|---|
 | Picture | Tap to track what is there, or drag a box around it. The camera does the following; only the box is drawn on the Mosaico. |
 | Green X | Ends tracking. Using the joystick or disconnecting also ends it. |
-| Beside the picture | Recording time on the left, time left on the card on the right. Remote and camera battery sit in the top corners. |
+| Beside the picture | Center at the bottom left, Turn 180° at the bottom right, and the time left on the card above it. Remote and camera battery sit in the top corners. |
 | Joystick (default) | Put a finger anywhere on the circle and drag; further is faster, and letting go stops. |
 | Tilting (Settings) | Hold a finger on the circle for a second, then tilt the Mosaico to aim. Let go to stop. |
-| Shutter (bottom right) | Starts or stops recording, or takes a photo. |
+| Shutter (bottom right) | Starts or stops recording, or takes a photo. The recording time is above it. |
+| Microphone (below the shutter) | Mutes or unmutes the camera, except while recording. Video only. |
 | Three bars (bottom left) | Opens the camera menu. |
 
 Swipe right to go back from any menu or settings page.
