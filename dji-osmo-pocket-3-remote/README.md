@@ -1,0 +1,107 @@
+# DJI Osmo Pocket 3 remote
+
+Turns an ESP-Mosaico into a wireless remote for a DJI Osmo Pocket 3. You see the live picture, aim the camera by joystick or by tilting the Mosaico, tap something to track it, record, take photos and change the camera's settings.
+
+| Recording and tracking | Tilting to aim | Camera menu, video |
+|---|---|---|
+| ![Recording and tracking](../pr-assets/dji-osmo-pocket-3-remote/tracking.png) | ![Tilting to aim](../pr-assets/dji-osmo-pocket-3-remote/tilting.png) | ![Camera menu, video](../pr-assets/dji-osmo-pocket-3-remote/menu-video.png) |
+| Camera menu, photo | Settings | Gimbal |
+| ![Camera menu, photo](../pr-assets/dji-osmo-pocket-3-remote/menu-photo.png) | ![Settings](../pr-assets/dji-osmo-pocket-3-remote/settings.png) | ![Gimbal](../pr-assets/dji-osmo-pocket-3-remote/gimbal.png) |
+
+For switching apps, shared buttons, building, flashing and license, see the [main README](../README.md).
+
+## Connect to your Pocket 3
+
+1. Build and flash the apps onto the Mosaico by following [Get it running](../README.md#get-it-running), then hold BOOT and tap Pocket 3.
+2. On the Pocket 3, open Settings > Wireless Connection > Wi-Fi Frequency and set it to 2.4 GHz (the only band the Mosaico has).
+3. Close DJI Mimo on your phone.
+4. Turn the Pocket 3 on near the Mosaico.
+5. The first time, tap Confirm on the Pocket 3. After that it connects by itself.
+
+The camera hands over its Wi-Fi password each time, so there is nothing to type. Your home Wi-Fi and Home Assistant token stay where they are.
+
+## Using it
+
+Shared buttons (POWER, holding BOOT for apps, waking with AI) are in the [main README](../README.md#buttons). Without a camera connected, the Mosaico sleeps after three minutes.
+
+### Buttons
+
+| Button | Action |
+|---|---|
+| AI (short press) | Starts or stops recording, or takes a photo. |
+| AI (held) | Switches between photo and video, or runs what you picked under Hold AI in Settings. |
+| BOOT (short press) | Opens or closes Settings. |
+
+### Live screen
+
+| Control | What it does |
+|---|---|
+| Picture | Tap to track what is there, or drag a box around it. The camera does the following; only the box is drawn on the Mosaico. |
+| Green X | Ends tracking. Using the joystick or disconnecting also ends it. |
+| Beside the picture | Recording time on the left, time left on the card on the right. Remote and camera battery sit in the top corners. |
+| Joystick (default) | Put a finger anywhere on the circle and drag; further is faster, and letting go stops. |
+| Tilting (Settings) | Hold a finger on the circle for a second, then tilt the Mosaico to aim. Let go to stop. |
+| Shutter (bottom right) | Starts or stops recording, or takes a photo. |
+| Three bars (bottom left) | Opens the camera menu. |
+
+Swipe right to go back from any menu or settings page.
+
+## Camera menu
+
+Open with the three-bar button on the live screen. The camera remembers what you set, D-Log M included.
+
+| Control | Mode | Options |
+|---|---|---|
+| Mode | Both | Video, Photo |
+| Zoom | Both (when available) | Slider |
+| Exposure | Both | Slider (-1.0 to +1.0) |
+| Microphone volume | Video (not while recording) | Slider |
+| Size | Video | Resolutions reported by the camera |
+| Frame rate | Video | Frame rates for the chosen size |
+| Color | Video | Normal, HLG, D-Log M |
+| Shape | Photo | 16:9, Square |
+| File | Photo | JPEG, RAW + JPEG |
+| Timer | Photo | Off, 3 s, 5 s, 7 s |
+| Center, Turn 180° | Both | Centers the camera or turns it around |
+
+## Settings
+
+Open Settings with BOOT.
+
+| Setting | What it changes |
+|---|---|
+| Brightness | 5% to 100%, remembered across restarts. |
+| Hold AI | Photo or video, Turn 180°, Center, or Joystick or tilting (remembered across restarts). |
+| Steer by | Joystick or Tilting. |
+| Gimbal | Mode (Follow, Tilt lock, FPV) and speed (Fast, Normal, Slow). |
+| Disconnect | Drops the camera link until you tap Connect. |
+
+## Limits
+
+- Portrait or landscape: turn the camera's screen or use its own setting; the sizes and zoom follow.
+- FPV mode: changing the gimbal to or from FPV centers the camera, so it cannot be done while recording.
+- Live picture: the picture is soft so that it comes more often; it is for framing.
+- Wi-Fi band: 2.4 GHz only.
+
+## Developer details
+
+### Simulator
+
+`sim/` has a pretend camera for the Mac screen simulator and also runs the protocol tests. See [Simulator](../README.md#simulator) in the main README for the command.
+
+### Emulator
+
+After making the emulator builds in [Emulator](../README.md#emulator), `sim/camera.py` connects the camera remote to a pretend Pocket 3 (`sim/fake_pocket.py`) and checks its picture. It also needs Google's [Bumble](https://github.com/google/bumble) for Bluetooth:
+
+```sh
+BUMBLE_PYTHON=/path/to/python ./sim/camera.py <emulator-folder>
+```
+
+### Code layout
+
+| Path | Contents |
+|---|---|
+| [`main/`](main) | Screens (`ui.c`), touch (`touch.c`), Bluetooth (`oft_ble.c`), Wi-Fi (`oft_network.c`), UDP (`oft_udp.c`), video (`oft_video.cpp`), motion (`oft_motion.c`) and app loop (`main.c`). |
+| [`components/`](components) | Camera protocol (`oft_protocol`) and OpenH264 wrapper (`oft_openh264`). |
+| [`sim/`](sim) | Mac screen simulator, protocol tests (`test.py`), pretend camera (`fake_pocket.py`) and emulator camera check (`camera.py`). |
+| [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) | Upstream notices for OpenFrameTap-Mosaico and build-time libraries. |
