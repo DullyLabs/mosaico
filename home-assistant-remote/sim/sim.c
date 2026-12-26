@@ -64,7 +64,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(word, "battery")) ui_set_battery(a, b);
         else if (!strcmp(word, "wifi")) ui_show_wifi();
         else if (!strcmp(word, "home")) ui_go_home();
-        else if (!strcmp(word, "boot")) { ui_all_off(); run(40); }
+        else if (!strcmp(word, "boot")) { ui_show_settings(); run(40); }
         else if (!strcmp(word, "hold")) { ui_show_apps(); run(40); }
         else if (!strcmp(word, "view")) {
             view_t v = home_view();

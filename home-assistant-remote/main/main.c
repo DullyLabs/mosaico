@@ -73,7 +73,7 @@ static bool watch_pins(void) {
     return up && boot_up;
 }
 
-// Decision: a press of BOOT turns everything off and holding it lists the apps.
+// Decision: a press of BOOT opens Settings and holding it lists the apps.
 static void read_boot(void) {
     static uint32_t since, up_at, ended;    // `up_at` is 0 while it is down
     // Its contacts bounce, so what follows a press or a release too soon is still the same one.
@@ -94,7 +94,7 @@ static void read_boot(void) {
     boot_waits = false;
     ended = at;
     lv_indev_wait_release(touch);           // a finger on the glass must not press what the new screen puts under it
-    if ((down ? at : up_at) - since >= HOLD_MS) ui_show_apps(); else ui_all_off();
+    if ((down ? at : up_at) - since >= HOLD_MS) ui_show_apps(); else ui_show_settings();
 }
 
 static int brightness = -1;             // as the screen has it, -1 when it has forgotten

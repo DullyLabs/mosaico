@@ -18,10 +18,10 @@ To test either app: `cd <app>/sim && make && ./test.py`
 | Button | Screen on | Asleep | Off |
 |---|---|---|---|
 | AI | Sleeps | Wakes | Nothing |
-| BOOT | Turns off both lights and the aircon. Held: the list of apps | Nothing | Held while pressing POWER: install mode |
+| BOOT | Opens Settings. Held: the list of apps | Nothing | Held while pressing POWER: install mode |
 | POWER | Turns off | Turns off | Turns on |
 
-A touch doesn't wake the screen. Settings is at the top of Home. What it changes goes back to normal at 21:00 and 07:00, and when it is switched off or changes apps. The normal values are in `home-assistant-remote/app/ui.c`: 60% by day, 5% by night, screen off after 15 s, vibration on.
+A touch doesn't wake the screen. Settings is also at the top of Home. What it changes goes back to normal at 21:00 and 07:00, and when it is switched off or changes apps. The normal values are in `home-assistant-remote/app/ui.c`: 60% by day, 25% from 21:00, 5% from midnight to 07:00, screen off after 15 s, vibration on.
 
 In the Pocket 3 remote AI records or takes a photo, and BOOT only lists the apps, when held. Without a camera it sleeps after three minutes.
 

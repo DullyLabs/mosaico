@@ -486,11 +486,6 @@ static void ask_ac(ac_t want, bool urgent, bool resend) {
 #define CHANGE_AC(urgent, ...) LOCKED(ac_t a = s.view.home.ac; __VA_ARGS__; if (a.known) ask_ac(a, urgent, false))
 
 void home_ac_power(bool on) { CHANGE_AC(true, a.mode = on ? (a.last_on ? a.last_on : AC_AUTO) : AC_OFF); }
-void home_all_off(void) {
-    // Sent even to what shows as off: that may be out of date, or the aircon may have missed it.
-    for (int i = 0; i < LIGHTS; i++) home_light_power(i, false);
-    LOCKED(ac_t want = s.view.home.ac; want.mode = AC_OFF; ask_ac(want, true, true));
-}
 void home_ac_mode(ac_mode_t mode) { CHANGE_AC(false, a.mode = mode); }
 void home_ac_fan(ac_fan_t fan) { CHANGE_AC(false, a.fan = fan); }
 void home_ac_temp(int steps) {

@@ -7,8 +7,7 @@ void ui_init(void);
 // Shows the home as it is now. Call on LVGL's thread after `changed`.
 void ui_refresh(void);
 void ui_go_home(void);                  // under the list of apps while that is open
-// Turns off the lights and the aircon, and shows it on Home. Does nothing during Wi-Fi setup.
-void ui_all_off(void);
+void ui_show_settings(void);            // does nothing during Wi-Fi setup
 void ui_show_apps(void);
 
 typedef struct { int32_t period; uint8_t brightness, off_seconds, buzz; } settings_t;   // brightness in percent, 0 for the usual one

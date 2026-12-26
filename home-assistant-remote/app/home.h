@@ -63,7 +63,6 @@ void home_light_bri(int light, int bri);
 void home_light_kelvin(int light, int kelvin);
 void home_light_hue(int light, int hue);
 void home_lights_power(bool on);
-void home_all_off(void);
 void home_lights_preset(light_preset_t preset);
 void home_ac_power(bool on);
 void home_ac_temp(int steps);

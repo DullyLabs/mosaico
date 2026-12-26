@@ -24,7 +24,7 @@ static struct {
 
 static view_t v;
 // Decision: a change in Settings lasts until the next 7:00 or 21:00. One that lasts is made here, with thought.
-enum { USUAL_DAY = 60, USUAL_NIGHT = 5 };
+enum { USUAL_DAY = 60, USUAL_EVENING = 25, USUAL_NIGHT = 5 };    // from 7:00, 21:00 and midnight
 static const settings_t usual = {.off_seconds = 15, .buzz = true};
 settings_t ui_settings = {.off_seconds = 15, .buzz = true};
 
@@ -550,11 +550,15 @@ static const struct { const char *name; int seconds; } off_times[] = {{"15 s", 1
 
 // Decision: dim by the clock, not by whether the lights are off, which is often so in a sunny room.
 // Just switched on, it can't know the time until Home Assistant tells it, so it stays dim, but not to set up Wi-Fi.
-static bool is_dim(void) { return v.home.utc_offset ? is_night() : !ui_is_setting_up(); }
-int ui_brightness(void) { return ui_settings.brightness ? ui_settings.brightness : is_dim() ? USUAL_NIGHT : USUAL_DAY; }
+static int usual_brightness(void) {
+    if (!v.home.utc_offset) return ui_is_setting_up() ? USUAL_DAY : USUAL_NIGHT;
+    int hour = (now() + v.home.utc_offset) / 3600 % 24;
+    return hour < 7 ? USUAL_NIGHT : hour < 21 ? USUAL_DAY : USUAL_EVENING;
+}
+int ui_brightness(void) { return ui_settings.brightness ? ui_settings.brightness : usual_brightness(); }
 
 static void drag_brightness(lv_event_t *e) {
-    int percent = LV_MAX(is_dim() ? MIN_NIGHT : MIN_DAY, (finger_permille() + 25) / 50 * 5);
+    int percent = LV_MAX(usual_brightness() == USUAL_DAY ? MIN_DAY : MIN_NIGHT, (finger_permille() + 25) / 50 * 5);
     if (percent == ui_brightness()) return;
     ui_settings.brightness = percent;
     ui_refresh();
@@ -739,11 +743,10 @@ void ui_refresh(void) {
 }
 
 void ui_set_battery_detail(const char *words) { snprintf(ui.detail, sizeof ui.detail, "%s", words); }
-void ui_all_off(void) {
+void ui_show_settings(void) {
     if (ui_is_setting_up()) return;
     platform_tick();
-    home_all_off();
-    show(HOME);
+    show(SETTINGS);
 }
 bool ui_is_setting_up(void) {
     page_t page = ui.page == APPS ? ui.under_apps : ui.page;
