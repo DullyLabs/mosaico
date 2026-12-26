@@ -202,7 +202,7 @@ void app_main(void) {
     // Beside the screen's start-up, which is mostly waiting.
     pthread_t wifi;
     pthread_create(&wifi, NULL, start_wifi, NULL);
-    home_start_thread();
+    home_start_threads();
 
     lv_init();
     lv_tick_set_cb(ticks);
@@ -236,6 +236,7 @@ void app_main(void) {
     lv_indev_wait_release(touch);           // a finger already on the glass presses nothing
 
     for (;;) {
+        uint32_t began = ticks();
         if (dirty) { dirty = false; ui_refresh(); }
         wifi_poll();
         read_boot();
@@ -251,7 +252,8 @@ void app_main(void) {
         }
         // Nothing moves on its own, so the chip sleeps until a touch, an answer or the next dimming.
         uint32_t until = (idle < dim ? dim : off) - idle;
-        if (finger_down && until > 16) until = 16;
+        uint32_t took = ticks() - began;
+        if (finger_down) until = LV_MIN(until, took < 16 ? 16 - took : 1);     // 60 frames a second
         if (next < until) until = next;
         if (!watch_pins() && until > 50) until = 50;
         if (boot_waits && until > 20) until = 20;

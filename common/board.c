@@ -188,7 +188,7 @@ void board_switch_app(int app) {
 }
 
 bool board_battery(int *percent, int *milliamps, int *microamp_hours) {
-    // Espressif's profile for this cell, which the gauge loses whenever the battery runs flat.
+    // Espressif's profile for this cell, which the gauge loses whenever the battery runs flat: not in deep sleep, and checking takes 0.1 s.
     static const parameter_cedv_t cell = {
         .full_charge_cap = 80, .design_cap = 80, .near_full = 5, .self_discharge_rate = 20, .EDV0 = 3000, .EDV1 = 3410, .EDV2 = 3530, .EMF = 3670,
         .C0 = 115, .R0 = 968, .T0 = 4547, .R1 = 4764, .TC = 11, .DOD0 = 4147, .DOD10 = 4002, .DOD20 = 3969, .DOD30 = 3938, .DOD40 = 3880,
@@ -199,7 +199,7 @@ bool board_battery(int *percent, int *milliamps, int *microamp_hours) {
     if (!tried && i2c_master_probe(bus, 0x55, 50) == ESP_OK) {
         i2c_config_t shared = {.mode = I2C_MODE_MASTER, .sda_io_num = PIN_SDA, .scl_io_num = PIN_SCL, .sda_pullup_en = true, .scl_pullup_en = true, .master.clk_speed = 400000};
         i2c_bus_handle_t handle = i2c_bus_create(I2C_NUM_0, &shared);
-        if (handle) gauge = bq27220_create(&(bq27220_config_t){.i2c_bus = handle, .cfg = &gauging, .cedv = &cell});
+        if (handle) gauge = bq27220_create(&(bq27220_config_t){.i2c_bus = handle, .cfg = &gauging, .cedv = &cell, .skip_profile_init = esp_reset_reason() == ESP_RST_DEEPSLEEP});
         if (gauge) bq27220_seal(gauge);
     }
     tried = true;

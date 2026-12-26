@@ -15,7 +15,7 @@ FRESH = "home\nnetwork 0\nnetwork 1\nwait 200\n"   # reads what `set` changed
 DAY, NIGHT = "hour 14\n" + FRESH + SETTINGS, "hour 22\n" + FRESH + SETTINGS
 CHANGED = DAY + "tap 460 170\ntap 300 306\ntap 240 426\n"
 
-# name, script, the exact calls, and what `view` must hold
+# name, script, the exact calls (each light has its own connection, so only the order within one counts), and what `view` must hold
 TESTS = [
     ("home light power turns both off", "tap 388 150\nwait 400\n", [f"light/turn_off {{{MAIN}}}", f"light/turn_off {{{SIDE}}}"], ["light0 on=0", "light1 on=0"]),
     ("home light power turns off only the lit one", "set S off|0|-|0|0|0\n" + FRESH + "tap 388 150\nwait 400\n", [f"light/turn_off {{{MAIN}}}"], []),
@@ -60,6 +60,13 @@ TESTS = [
     ("off timer cancels", TIMERS + "tap 240 160\nwait 300\ntap 350 425\ntap 240 425\nwait 400\n", [f'timer/start {{{TIMER},"duration":"1:00:00"}}', f"timer/cancel {{{TIMER}}}"], ["timer=0"]),
     ("no off timer while off", OFF + FRESH + TIMERS + "tap 240 160\nwait 1300\n", [], ["timer=0"]),
     ("swipe back is no tap", LIGHTS + "press 60 160\nmove 100 160\nmove 160 160\nmove 230 160\nmove 300 160\nrelease\nwait 300\ntap 388 370\nwait 400\n", [f'climate/set_hvac_mode {{{AC},"hvac_mode":"off"}}'], []),
+    ("a second tap goes by what the first one did", "delay 400\ntap 388 150\ntap 388 150\nwait 1500\n",
+     [f"light/turn_{to} {{{e}}}" for e in (MAIN, SIDE) for to in ("off", "on")], ["light0 on=1", "light1 on=1"]),
+    ("a slow light holds up nothing else and is asked once", "slow 20000\ntap 388 150\nwait 500\ntap 388 370\nwait 6500\n",
+     [f"light/turn_off {{{MAIN}}}", f"light/turn_off {{{SIDE}}}", ALL_OFF[2]], ["light0 on=0", "light1 on=0", "ac mode=0"]),
+    ("a slow light still gets a second tap", "slow 25000\ntap 388 150\nwait 200\ntap 388 150\nwait 2500\n",
+     [f"light/turn_{to} {{{e}}}" for e in (MAIN, SIDE) for to in ("off", "on")], ["light0 on=1", "light1 on=1"]),
+    ("a Wi-Fi blip sends the aircon nothing twice", "delay 1500\ntap 388 370\nwait 300\nnetwork 0\nwait 200\nnetwork 1\nwait 4000\n", ALL_OFF[2:], ["ac mode=0", "status=0"]),
     ("a refusal undoes the light", "status 400\ntap 388 150\nwait 500\n", [], ["light0 on=1", "status=2"]),
     ("a refusal keeps the aircon for Send Again", "status 400\ntap 388 370\nwait 400\nstatus 200\nwait 3500\n" + MODE + "tap 240 425\nwait 400\n",
      [f'climate/set_hvac_mode {{{AC},"hvac_mode":"off"}}'], ["ac mode=0", "status=0"]),
@@ -114,7 +121,8 @@ def simulate(job):
     if out.returncode: return [], f"exit {out.returncode} {out.stderr}"
     said, rest = out.stdout.split("calls:\n")
     calls, view = rest.split("light0", 1)
-    return calls.splitlines(), said + "light0" + view
+    lane = lambda call: 0 if MAIN in call else 1 if SIDE in call else 2
+    return sorted(calls.splitlines(), key=lane), said + "light0" + view
 
 
 failed = 0

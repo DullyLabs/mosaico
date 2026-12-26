@@ -1,6 +1,6 @@
 // Runs the screens on a Mac without a window, against the fake Home Assistant, driven by lines on stdin:
 //   tap X Y | press X Y | move X Y | release | wait MS | shot FILE.png | calls | view
-//   set M|S|A LINE | delay MS | status CODE | silent 0|1 | hour 0-23 | network 0|1 | battery PERCENT CHARGING | wifi | pause | boot | hold
+//   set M|S|A LINE | delay MS | slow MS | status CODE | silent 0|1 | hour 0-23 | network 0|1 | battery PERCENT CHARGING | wifi | pause | boot | hold
 #include "../app/ui.h"
 #include "fake_ha.h"
 #include "../../common/platform.h"
@@ -38,7 +38,7 @@ int main(int argc, char **argv) {
     home_init(&config, NULL, changed);
     ui_init();
     ui_set_battery(82, false);
-    home_start_thread();
+    home_start_threads();
     home_set_network(true);
     do run(20); while (home_view().link == WAITING);
     char line[256], word[16], rest[200];
@@ -55,6 +55,7 @@ int main(int argc, char **argv) {
         }
         else if (!strcmp(word, "set")) fake_ha_set(rest, rest + 2);
         else if (!strcmp(word, "delay")) fake_ha_delay_ms = a;
+        else if (!strcmp(word, "slow")) fake_ha_slow_ms = a;
         else if (!strcmp(word, "status")) fake_ha_status = a;
         else if (!strcmp(word, "silent")) fake_ha_silent = a;
         else if (!strcmp(word, "hour")) fake_ha_shift = (a - 1) * 3600 - time(NULL) % 86400 + 2 * 86400 + 1800;   // always the same day

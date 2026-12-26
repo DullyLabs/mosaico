@@ -48,15 +48,13 @@ typedef struct { char host[64], token[256]; int port; } ha_config_t;
 
 // `saved` is what the last session ended with, or NULL. `changed` runs on any thread.
 void home_init(const ha_config_t *config, const home_t *saved, void (*changed)(void));
-void home_start_thread(void);
-// Does what is due and returns the milliseconds until more is.
-int home_step(void);
+void home_start_threads(void);
 // Whether to keep reading the home while nothing changes.
 void home_set_awake(bool awake);
 // The network came up or went away.
 void home_set_network(bool up);
 bool home_is_idle(void);
-// Before sleep: waits for the request under way, undoes what was never sent, and hangs up.
+// Before sleep: hangs up and undoes what was never sent.
 void home_pause(void);
 view_t home_view(void);
 
@@ -79,7 +77,8 @@ light_preset_t home_showing(const home_t *home);
 static inline bool ac_is_on(const ac_t *ac) { return ac->known && !ac->missing && ac->mode != AC_OFF; }
 static inline bool ac_uses_temp(const ac_t *ac) { return ac->mode != AC_DRY && ac->mode != AC_FAN; }
 
-// http.c: the status code, NOT_CONNECTED when nothing was sent, or NO_ANSWER.
-enum { NOT_CONNECTED = -1, NO_ANSWER = -2 };
-int http_post(const ha_config_t *config, const char *path, const char *body, char *answer, int size);
-void http_close(void);
+// http.c: the status code, NOT_CONNECTED when nothing was sent, NO_ANSWER, or HUNG_UP when `enough` said to stop waiting for it.
+enum { NOT_CONNECTED = -1, NO_ANSWER = -2, HUNG_UP = -3 };
+typedef struct { int fd; char head[1024]; } http_t;     // `fd` is -1 while closed
+int http_post(http_t *http, const ha_config_t *config, bool (*enough)(int lane), int lane, int answer_ms, const char *path, const char *body, char *answer, int size);
+void http_close(http_t *http);

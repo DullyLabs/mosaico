@@ -15,7 +15,7 @@ typedef struct { char state[16], mode[16]; int bri, kelvin, hue, sat; } fake_lig
 static fake_light_t lights[2] = {{"on", "color_temp", 138, 2267, 30, 80}, {"on", "color_temp", 138, 2267, 30, 80}};
 static struct { char state[16], fan[8], last_on[16]; int temp; } ac = {"cool", "quiet", "cool", 24};
 static time_t timer_end;
-int fake_ha_delay_ms, fake_ha_status = 200, fake_ha_silent, fake_ha_shift;
+int fake_ha_delay_ms, fake_ha_slow_ms, fake_ha_status = 200, fake_ha_silent, fake_ha_shift;
 char fake_ha_calls[4096];
 
 static bool field(const char *body, const char *name, char *value, int size) {
@@ -84,33 +84,43 @@ void fake_ha_answer(const char *path, const char *body, char *answer, int size, 
 }
 
 static void *serve(void *arg) {
-    int server = (int)(long)arg;
-    static char request[4096], path[64], answer[600], reply[900];
-    for (int fd; (fd = accept(server, NULL, NULL)) >= 0; close(fd)) {
-        int have = 0;
-        for (;;) {
-            request[have] = 0;
-            char *body = strstr(request, "\r\n\r\n"), *length = strcasestr(request, "content-length:");
-            int need = body && length ? body + 4 - request + atoi(length + 15) : -1;
-            if (need < 0 || have < need) {
-                int got = recv(fd, request + have, sizeof request - 1 - have, 0);
-                if (got <= 0) break;
-                have += got;
-                continue;
-            }
-            char after = request[need];
-            request[need] = 0;
-            sscanf(request, "POST %63s", path);
-            if (fake_ha_delay_ms) usleep(fake_ha_delay_ms * 1000);
-            if (fake_ha_silent) break;
-            int status;
-            fake_ha_answer(path, body + 4, answer, sizeof answer, &status);
-            int n = snprintf(reply, sizeof reply, "HTTP/1.1 %d X\r\nContent-Type: text/plain\r\nContent-Length: %d\r\n\r\n%s", status, (int)strlen(answer), answer);
-            send(fd, reply, n, 0);
-            request[need] = after;
-            memmove(request, request + need, have -= need);
+    static pthread_mutex_t one_at_a_time = PTHREAD_MUTEX_INITIALIZER;
+    enum { SIZE = 2048 };
+    char *request = malloc(SIZE), path[64], answer[300], reply[400];
+    int fd = (int)(long)arg, have = 0;
+    for (;;) {
+        request[have] = 0;
+        char *body = strstr(request, "\r\n\r\n"), *length = strcasestr(request, "content-length:");
+        int need = body && length ? body + 4 - request + atoi(length + 15) : -1;
+        if (need < 0 || have < need) {
+            int got = recv(fd, request + have, SIZE - 1 - have, 0);
+            if (got <= 0) break;
+            have += got;
+            continue;
         }
+        char after = request[need];
+        request[need] = 0;
+        sscanf(request, "POST %63s", path);
+        if (fake_ha_delay_ms) usleep(fake_ha_delay_ms * 1000);
+        if (fake_ha_silent) break;
+        int status;
+        pthread_mutex_lock(&one_at_a_time);
+        fake_ha_answer(path, body + 4, answer, sizeof answer, &status);
+        pthread_mutex_unlock(&one_at_a_time);
+        if (fake_ha_slow_ms && strstr(body, SIDE_LIGHT_ID) && strstr(path, "/light/")) usleep(fake_ha_slow_ms * 1000);
+        int n = snprintf(reply, sizeof reply, "HTTP/1.1 %d X\r\nContent-Type: text/plain\r\nContent-Length: %d\r\n\r\n%s", status, (int)strlen(answer), answer);
+        send(fd, reply, n, 0);
+        request[need] = after;
+        memmove(request, request + need, have -= need);
     }
+    close(fd);
+    free(request);
+    return NULL;
+}
+
+static void *welcome(void *server) {
+    pthread_t thread;
+    for (int fd; (fd = accept((int)(long)server, NULL, NULL)) >= 0;) if (!pthread_create(&thread, NULL, serve, (void *)(long)fd)) pthread_detach(thread);
     return NULL;
 }
 
@@ -118,7 +128,7 @@ void fake_ha_start(int port) {
     int server = socket(AF_INET, SOCK_STREAM, 0), one = 1;
     setsockopt(server, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
     struct sockaddr_in address = {.sin_family = AF_INET, .sin_port = htons(port), .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
-    if (bind(server, (struct sockaddr *)&address, sizeof address) || listen(server, 2)) { perror("fake_ha"); exit(1); }
+    if (bind(server, (struct sockaddr *)&address, sizeof address) || listen(server, 4)) { perror("fake_ha"); exit(1); }
     pthread_t thread;
-    pthread_create(&thread, NULL, serve, (void *)(long)server);
+    pthread_create(&thread, NULL, welcome, (void *)(long)server);
 }

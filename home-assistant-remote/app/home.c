@@ -25,10 +25,15 @@ static const char query[] =
 enum {
     SETTLE_MS = 800,        // the aircon beeps at every signal, so quick changes go as one
     LIGHT_GAP_MS = 250,     // between a drag's sends
+    ANSWER_MS = 8000,
+    ARRIVE_MS = 1000,       // for a light's change to be ahead of the next one in Home Assistant
     MAX_AGE_MS = 20000,     // a device must not change long after the user asked
     ECHO_MS = 1200,         // lights report a change a moment after taking it
     POLL_MS = 10000,
 };
+// Each light has its own thread and connection: Home Assistant answers only when the light has done it, which takes a
+// Bluetooth one up to two minutes when it must reconnect. The rest is the aircon, its timer and reading.
+enum { REST = LIGHTS, LANES };
 enum { P_POWER = 1, P_BRI = 2, P_COLOR = 4 };
 
 typedef struct {
@@ -37,6 +42,13 @@ typedef struct {
     int64_t asked, sent;
 } light_slot_t;
 
+typedef struct {
+    http_t http;
+    bool busy;
+    int64_t retry_at;
+    int retries;
+} lane_t;
+
 static struct {
     ha_config_t config;
     void (*changed)(void);
@@ -44,17 +56,16 @@ static struct {
     pthread_cond_t wake;
     view_t view;
     light_slot_t light[LIGHTS];
+    lane_t lane[LANES];
     ac_t ac_base;
     bool ac_resend, ac_urgent;
     int64_t ac_asked;
     int timer_seconds;      // -1 when nothing to send
     int64_t timer_asked;
     unsigned changes;       // by the user, so that a slower read never undoes one
-    bool awake, network, busy;
+    bool awake, network;
     int64_t read_at;        // when to read next
-    int64_t retry_at;
-    int retries;
-} s = {.lock = PTHREAD_MUTEX_INITIALIZER, .wake = PTHREAD_COND_INITIALIZER, .timer_seconds = -1};
+} s = {.lock = PTHREAD_MUTEX_INITIALIZER, .wake = PTHREAD_COND_INITIALIZER, .timer_seconds = -1, .lane = {[0 ... LANES - 1] = {.http.fd = -1}}};
 
 static int64_t now_ms(void) {
     struct timespec t;
@@ -126,30 +137,39 @@ static bool parse_home(char *text, home_t *home) {
     return found == 15;
 }
 
-static int64_t backoff(void) { return now_ms() + (s.retries < 4 ? 500 << s.retries++ : 8000); }
+static int64_t backoff(int lane) { return now_ms() + (s.lane[lane].retries < 4 ? 500 << s.lane[lane].retries++ : 8000); }
+
+// Whether to stop waiting for the answer: Home Assistant finishes what it has, in order, so neither sleep nor a light's
+// newer change has to wait for it to say so.
+static bool enough(int lane) {
+    pthread_mutex_lock(&s.lock);
+    bool is = (!s.awake && !s.network) || (lane != REST && s.light[lane].pending && now_ms() - s.light[lane].sent > ARRIVE_MS);
+    pthread_mutex_unlock(&s.lock);
+    return is;
+}
 
 // Asks with the lock open, so that a slow answer never holds up the screen.
-static int post(const char *path, const char *body, char *answer, int size) {
-    s.busy = true;
+static int post(int lane, int answer_ms, const char *path, const char *body, char *answer, int size) {
+    s.lane[lane].busy = true;
     pthread_mutex_unlock(&s.lock);
-    int status = http_post(&s.config, path, body, answer, size);
+    int status = http_post(&s.lane[lane].http, &s.config, enough, lane, answer_ms, path, body, answer, size);
     pthread_mutex_lock(&s.lock);
-    s.busy = false;
+    s.lane[lane].busy = false;
     return status;
 }
 
 static void read_home(void) {
     static char answer[512];
     unsigned changes = s.changes;
-    int status = post("/api/template", query, answer, sizeof answer);
+    int status = post(REST, ANSWER_MS, "/api/template", query, answer, sizeof answer);
     home_t home = {0};
     bool ok = status == 200 && parse_home(answer, &home);
     if (!ok) {
         s.view.link = status == 401 || status == 403 ? REFUSED : OFFLINE;
-        s.read_at = backoff();
+        s.read_at = backoff(REST);
         return;
     }
-    s.retries = 0;
+    s.lane[REST].retries = 0;
     s.view.link = ONLINE;
     s.read_at = now_ms() + POLL_MS;
     home_t *shown = &s.view.home;
@@ -158,7 +178,7 @@ static void read_home(void) {
     shown->utc_offset = home.utc_offset;
     // The user changed something while this was on its way: what it says may be out of date.
     if (changes != s.changes) { s.read_at = now_ms() + ECHO_MS; return; }
-    for (int i = 0; i < LIGHTS; i++) if (!s.light[i].pending) {
+    for (int i = 0; i < LIGHTS; i++) if (!s.light[i].pending && !s.lane[i].busy) {
         shown->light[i] = s.light[i].base = home.light[i];
         s.view.light_status[i] = SENT;
     }
@@ -169,14 +189,18 @@ static void read_home(void) {
 
 // MARK: - Sending
 
-static int call(const char *service, const char *body) {
+static int call(int lane, const char *service, const char *body) {
     char path[64], ignored[8];
     snprintf(path, sizeof path, "/api/services/%s", service);
-    int status = post(path, body, ignored, sizeof ignored);
+    // A light's answer may be long in coming, and asking again would only queue the same behind it.
+    int status = post(lane, lane == REST ? ANSWER_MS : MAX_AGE_MS, path, body, ignored, sizeof ignored);
+    if (status == HUNG_UP) status = 200;
     if (status == 200) {
-        s.retries = 0;
+        s.lane[lane].retries = 0;
         s.view.link = ONLINE;
         s.read_at = now_ms() + ECHO_MS;
+        s.changes++;            // a read begun before this may still say the old
+        pthread_cond_broadcast(&s.wake);
     }
     return status;
 }
@@ -199,17 +223,18 @@ static void send_light(int i) {
         else n += snprintf(body + n, sizeof body - n, ",\"color_temp_kelvin\":%d", want.kelvin);
     }
     snprintf(body + n, sizeof body - n, "}");
-    int status = call(want.on ? "light/turn_on" : "light/turn_off", body);
+    int status = call(i, want.on ? "light/turn_on" : "light/turn_off", body);
     if (status == 200) {
         slot->base = want;
         if (!slot->pending) s.view.light_status[i] = SENT;
     } else if (slot->asked != asked || may_retry(status, asked)) {
         slot->pending |= flags;
-        s.retry_at = backoff();
+        s.lane[i].retry_at = backoff(i);
     } else {
         s.view.home.light[i] = slot->base;
         s.view.light_status[i] = NOT_SENT;
         s.read_at = 0;
+        pthread_cond_broadcast(&s.wake);
     }
 }
 
@@ -241,13 +266,13 @@ static void send_ac(void) {
         after.mode = want.mode;
     }
     bool resent = resend && after.mode == want.mode && !(new_fan && on);
-    int status = call(service, body);
+    int status = call(REST, service, body);
     if (status == 200) {
         s.ac_base = after;
         if (resent) s.ac_resend = false;
         if (!ac_pending()) { s.view.ac_status = SENT; s.ac_urgent = false; }
     } else if (s.ac_asked != asked || may_retry(status, asked)) {
-        s.retry_at = backoff();
+        s.lane[REST].retry_at = backoff(REST);
     } else {
         s.view.ac_unsent = s.view.home.ac;
         s.view.home.ac = s.ac_base;
@@ -259,14 +284,14 @@ static void send_ac(void) {
 
 static void send_timer(void) {
     int seconds = s.timer_seconds;
-    unsigned changes = s.changes;
+    int64_t asked = s.timer_asked;
     char body[96];
     if (seconds) snprintf(body, sizeof body, "{\"entity_id\":\"" AC_TIMER_ID "\",\"duration\":\"%d:%02d:%02d\"}", seconds / 3600, seconds / 60 % 60, seconds % 60);
     else snprintf(body, sizeof body, "{\"entity_id\":\"" AC_TIMER_ID "\"}");
-    int status = call(seconds ? "timer/start" : "timer/cancel", body);
+    int status = call(REST, seconds ? "timer/start" : "timer/cancel", body);
     // Never started twice: only what surely never arrived goes again.
-    if (status == NOT_CONNECTED && now_ms() - s.timer_asked < MAX_AGE_MS) { s.retry_at = backoff(); return; }
-    if (changes != s.changes && s.timer_seconds != seconds) return;
+    if (status == NOT_CONNECTED && now_ms() - s.timer_asked < MAX_AGE_MS) { s.lane[REST].retry_at = backoff(REST); return; }
+    if (s.timer_asked != asked && s.timer_seconds != seconds) return;
     s.timer_seconds = -1;
     s.view.timer_failed = status != 200;
     if (status != 200) { s.view.home.timer_end = 0; s.read_at = now_ms() + 3000; }
@@ -274,14 +299,15 @@ static void send_timer(void) {
 
 // MARK: - Loop
 
-// Undoes the changes asked for by `then` and still not sent.
-static bool give_up(int64_t then) {
+// Undoes the lane's changes asked for by `then` and still not sent.
+static bool give_up(int lane, int64_t then) {
     bool any = false;
-    for (int i = 0; i < LIGHTS; i++) if (s.light[i].pending && s.light[i].asked <= then) {
-        s.light[i].pending = 0;
-        s.view.home.light[i] = s.light[i].base;
-        s.view.light_status[i] = NOT_SENT;
-        any = true;
+    if (lane != REST) {
+        if (!s.light[lane].pending || s.light[lane].asked > then) return false;
+        s.light[lane].pending = 0;
+        s.view.home.light[lane] = s.light[lane].base;
+        s.view.light_status[lane] = NOT_SENT;
+        return true;
     }
     if (ac_pending() && s.ac_asked <= then) {
         s.view.ac_unsent = s.view.home.ac;
@@ -298,39 +324,33 @@ static bool give_up(int64_t then) {
     return any;
 }
 
-static bool idle(void) { return !s.busy && !s.light[MAIN_LIGHT].pending && !s.light[SIDE_LIGHT].pending && !ac_pending() && s.timer_seconds < 0; }
+static bool idle(int lane) { return !s.lane[lane].busy && (lane != REST ? !s.light[lane].pending : !ac_pending() && s.timer_seconds < 0); }
 
-static int step_locked(void) {
+// Does what is due and returns the milliseconds until more is.
+static int step(int lane) {
     int64_t now = now_ms();
-    if (give_up(now - MAX_AGE_MS) && s.changed) s.changed();
-    if (!s.network) return idle() ? 60000 : 1000;
+    if (give_up(lane, now - MAX_AGE_MS) && s.changed) s.changed();
+    if (!s.network) return idle(lane) ? 60000 : 1000;
     int64_t next = INT64_MAX;
-#define DUE(at) ({ int64_t due = (at) > s.retry_at ? (at) : s.retry_at; if (due < next) next = due; due <= now; })
+#define DUE(at) ({ int64_t due = (at) > s.lane[lane].retry_at ? (at) : s.lane[lane].retry_at; if (due < next) next = due; due <= now; })
     bool did = true;
-    if (s.timer_seconds >= 0 && DUE(0)) send_timer();
-    else if (s.light[MAIN_LIGHT].pending && DUE(s.light[MAIN_LIGHT].sent + LIGHT_GAP_MS)) send_light(MAIN_LIGHT);
-    else if (s.light[SIDE_LIGHT].pending && DUE(s.light[SIDE_LIGHT].sent + LIGHT_GAP_MS)) send_light(SIDE_LIGHT);
+    if (lane != REST) {
+        if (s.light[lane].pending && DUE(s.light[lane].sent + LIGHT_GAP_MS)) send_light(lane); else did = false;
+    } else if (s.timer_seconds >= 0 && DUE(0)) send_timer();
     else if (ac_pending() && DUE(s.ac_urgent ? 0 : s.ac_asked + SETTLE_MS)) send_ac();
     else if (s.awake && s.read_at <= now) read_home();
     else did = false;
     if (did) { if (s.changed) s.changed(); return 0; }
-    if (s.awake && s.read_at < next) next = s.read_at;
+    if (lane == REST && s.awake && s.read_at < next) next = s.read_at;
     // Soon enough to give up in time.
-    if (next > now + 1000 && !idle()) return 1000;
+    if (next > now + 1000 && !idle(lane)) return 1000;
     return next - now > 60000 ? 60000 : next - now;
 }
 
-int home_step(void) {
-    pthread_mutex_lock(&s.lock);
-    int wait = step_locked();
-    pthread_mutex_unlock(&s.lock);
-    return wait;
-}
-
-static void *run(void *unused) {
+static void *run(void *lane) {
     pthread_mutex_lock(&s.lock);
     for (;;) {
-        int wait = step_locked();
+        int wait = step((intptr_t)lane);
         if (!wait) continue;
         struct timeval t;
         gettimeofday(&t, NULL);
@@ -351,24 +371,26 @@ void home_init(const ha_config_t *config, const home_t *saved, void (*changed)(v
     s.ac_base = saved->ac;
 }
 
-void home_start_thread(void) {
+void home_start_threads(void) {
     pthread_t thread;
-    pthread_create(&thread, NULL, run, NULL);
+    for (int i = 0; i < LANES; i++) pthread_create(&thread, NULL, run, (void *)(intptr_t)i);
 }
 
-// Every change from outside goes through here: `body` runs locked, then the worker wakes.
-#define LOCKED(...) do { pthread_mutex_lock(&s.lock); __VA_ARGS__; pthread_cond_signal(&s.wake); pthread_mutex_unlock(&s.lock); } while (0)
+// Every change from outside goes through here: `body` runs locked, then the threads wake.
+#define LOCKED(...) do { pthread_mutex_lock(&s.lock); __VA_ARGS__; pthread_cond_broadcast(&s.wake); pthread_mutex_unlock(&s.lock); } while (0)
 
 void home_set_awake(bool awake) { LOCKED(s.awake = awake; if (awake) s.read_at = 0); }
 
 void home_set_network(bool up) {
-    LOCKED(s.network = up; if (up) s.retries = s.retry_at = s.read_at = 0; else s.view.link = OFFLINE);
+    LOCKED(s.network = up; if (up) { for (int i = 0; i < LANES; i++) s.lane[i].retries = s.lane[i].retry_at = 0; s.read_at = 0; } else s.view.link = OFFLINE);
     if (s.changed) s.changed();
 }
 
 bool home_is_idle(void) {
-    bool is;
-    LOCKED(is = idle());
+    bool is = true;
+    pthread_mutex_lock(&s.lock);
+    for (int i = 0; i < LANES; i++) is = is && idle(i);
+    pthread_mutex_unlock(&s.lock);
     return is;
 }
 
@@ -376,11 +398,12 @@ void home_pause(void) {
     for (bool busy = true; busy; usleep(20000)) {
         LOCKED(
             s.awake = s.network = false;
-            busy = s.busy;
-            if (!busy) { give_up(now_ms()); s.view.link = WAITING; }
+            busy = false;
+            for (int i = 0; i < LANES; i++) busy = busy || s.lane[i].busy;
+            if (!busy) { for (int i = 0; i < LANES; i++) give_up(i, now_ms()); s.view.link = WAITING; }
         );
     }
-    http_close();
+    for (int i = 0; i < LANES; i++) http_close(&s.lane[i].http);
 }
 
 view_t home_view(void) {
@@ -392,6 +415,13 @@ view_t home_view(void) {
 
 // MARK: - The user's changes
 
+// Shows it at once: the next tap goes by what is on the screen.
+static void asked(int lane) {
+    s.changes++;
+    s.lane[lane].retry_at = s.lane[lane].retries = 0;
+    if (s.changed) s.changed();
+}
+
 // A light that can't be reached is still asked, but not shown as changed.
 static void ask_light(int i, light_t want, int flags) {
     light_slot_t *slot = &s.light[i];
@@ -400,8 +430,7 @@ static void ask_light(int i, light_t want, int flags) {
     slot->pending = want.on ? slot->pending | flags | P_POWER : P_POWER;
     slot->asked = now_ms();
     s.view.light_status[i] = SENDING;
-    s.changes++;
-    s.retry_at = s.retries = 0;
+    asked(i);
 }
 
 #define CHANGE_LIGHT(i, flags, ...) LOCKED(light_t l = s.view.home.light[i]; __VA_ARGS__; ask_light(i, l, flags))
@@ -450,9 +479,8 @@ static void ask_ac(ac_t want, bool urgent, bool resend) {
     s.ac_resend = s.ac_resend || resend;
     s.ac_urgent = ac_pending() && (s.ac_urgent || urgent);
     s.ac_asked = now_ms();
-    s.changes++;
-    s.retry_at = s.retries = 0;
     s.view.ac_status = ac_pending() ? SENDING : SENT;
+    asked(REST);
 }
 
 #define CHANGE_AC(urgent, ...) LOCKED(ac_t a = s.view.home.ac; __VA_ARGS__; if (a.known) ask_ac(a, urgent, false))
@@ -500,6 +528,5 @@ void home_timer(int seconds) {
         s.timer_asked = now_ms();
         s.view.timer_failed = false;
         s.view.home.timer_end = seconds ? time(NULL) + s.view.home.skew + seconds : 0;
-        s.changes++;
-        s.retry_at = s.retries = 0);
+        asked(REST));
 }
