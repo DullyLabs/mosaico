@@ -1,5 +1,5 @@
 // Runs the Pocket 3 screens on a Mac against a pretend camera, driven by lines on stdin: those of ../../common/sim/screen.h, and
-//   ble STATE CHOICES | wifi STATE | udp STATE | mode video|photo | portrait 0|1 | square | exposure EV | recording 0|1 | tilt CALIBRATED TRACKING | limit MASK | picture | said WORDS | battery PERCENT CHARGING | hold | boot | ai (held)
+//   ble STATE CHOICES | wifi STATE | udp STATE | mode video|photo | portrait 0|1 | square | exposure EV | recording 0|1 | tilt CALIBRATED TRACKING | limit MASK | picture | said WORDS | battery PERCENT CHARGING | track X Y W H (thousandths) | untrack | mic GAIN | muted | card SECONDS-LEFT | recorded SECONDS | hold | boot | ai (held)
 #include "../../common/platform.h"
 #include "../../common/sim/screen.h"
 #include "../main/ui.h"
@@ -20,7 +20,7 @@ static bool steering;
 
 int64_t esp_timer_get_time(void) { return (int64_t)ticks() * 1000 + 1; }
 void platform_tick(void) {}
-int recall(const char *name, int otherwise) { return otherwise; }
+int recall(const char *name, int otherwise) { const char *saved = getenv(name); return saved ? atoi(saved) : otherwise; }
 void remember(const char *name, int value) { printf("remember %s %d\n", name, value); }
 void platform_switch_app(int app) { printf("switch app %d\n", app); }
 void touch_tilt_area(const lv_area_t *area, bool enabled) {}
@@ -40,18 +40,18 @@ bool oft_udp_shutter(int64_t at) { printf("shutter\n"); return true; }
 void oft_udp_disconnect(void) { printf("disconnect\n"); udp.state = OFT_UDP_OFF; ble.state = OFT_BLE_IDLE; }
 bool oft_ble_select(unsigned i) { printf("select %u\n", i); return true; }
 void oft_ble_rescan(void) { printf("scan\n"); }
+void oft_udp_stop_tracking(void) { if (set.values.tracking) printf("stop tracking\n"); set.values.tracking = false; }
 bool oft_udp_setting(oft_setting_action_t action, unsigned a, unsigned b) {
     bool ok = oft_settings_can_set(&set.values, udp.camera, action, a, b, esp_timer_get_time());
     printf("set %d %u %u%s\n", action, a, b, ok ? "" : " REFUSED");
     if (ok && action == OFT_SET_ZOOM) set.values.lens = a;
     if (!ok) { strcpy(set.detail, "Not available now"); set.failures++; }
-    if (ok) oft_settings_accepted(&set.values, action, a);
-    if (ok && action == OFT_SET_ORIENTATION && set.values.portrait_valid) set.values.portrait = a;     // one that has not said ignores it
+    if (ok) oft_settings_accepted(&set.values, action, a, b, esp_timer_get_time());
     if (ok && action == OFT_SET_VIDEO) { set.values.resolution = a; set.values.fps = b; }
     return ok;
 }
 void oft_video_visible(bool visible) {}
-void oft_video_snapshot(oft_video_snapshot_t *out) { *out = (oft_video_snapshot_t){.ready = pictures, .last_frame_us = pictured}; }
+void oft_video_snapshot(oft_video_snapshot_t *out) { *out = (oft_video_snapshot_t){.ready = pictures, .width = set.values.portrait ? 111 : 352, .height = 198, .last_frame_us = pictured}; }
 void oft_video_lock(void) {}
 void oft_video_unlock(void) {}
 uint32_t oft_video_latest(uint32_t after, const uint16_t **out) {
@@ -114,6 +114,17 @@ int main(void) {
             oft_settings_reference_pairs(&set.values, 1);
         } else if (!strcmp(word, "square")) set.values.photo_aspect = 3;
         else if (!strcmp(word, "exposure")) set.values.ev = a;
+        else if (!strcmp(word, "track")) {
+            int w = 0, h = 0;
+            sscanf(rest, "%*d %*d %d %d", &w, &h);
+            set.values.tracking = true;
+            set.values.box = (oft_box_t){a, b, w, h};
+            set.values.box_us = esp_timer_get_time();
+        } else if (!strcmp(word, "untrack")) set.values.tracking = false;
+        else if (!strcmp(word, "mic")) { set.values.mic_valid = true; set.values.mic = a; }
+        else if (!strcmp(word, "muted")) set.values.mic_muted = true;
+        else if (!strcmp(word, "card")) { udp.camera.card = true; udp.camera.left_s = a; }
+        else if (!strcmp(word, "recorded")) udp.camera.recorded_s = a;
         else if (!strcmp(word, "recording")) udp.camera.recording = a;
         else if (!strcmp(word, "tilt")) { udp.head_sensor_calibrated = a; udp.head_tracking = b; }
         else if (!strcmp(word, "limit")) udp.head_limit_mask = a;

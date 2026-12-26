@@ -2,7 +2,7 @@
 """Runs the built camera remote on Espressif's emulator against fake_pocket.py: checks that the picture reaches the screen, and that the release build would have memory to spare.
 
 ./camera.py EMULATOR-FOLDER [PICTURES-FOLDER]   as common/sim/board.py, with BUMBLE_PYTHON a Python that has Google's bumble."""
-import contextlib, os, re, signal, subprocess, sys, time
+import contextlib, os, re, signal, statistics, subprocess, sys, time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -59,6 +59,20 @@ def again_if_the_emulator_failed(text):
         print("the emulator's Bluetooth failed: starting over", flush=True)
         os.execve(sys.executable, [sys.executable, *sys.argv], os.environ | {"EMULATOR_FAILED": "1"})
 
+def told(pocket, words, seconds=20):
+    """Whether the camera was asked this; it prints at least every picture request."""
+    end = time.time() + seconds
+    while time.time() < end:
+        if words in pocket.stdout.readline(): return True
+
+def rate(remote, seconds=25):
+    """Pictures a second from now on: the middle of the next five counts, as the lost IDRs stop it now and then."""
+    start, end, rates = len(board.log.read_bytes()), time.time() + seconds, []
+    while len(rates) < 5 and time.time() < end:
+        time.sleep(.5)
+        rates = [int(tenths) for tenths in re.findall(rb"rate fps_x10=(\d+)", board.log.read_bytes()[start:])]
+    return statistics.median(rates[:5]) / 10 if rates else 0
+
 def psram(text): return sum(int(size) << 10 for size in re.findall(rb"Adding pool of (\d+)K of PSRAM", text))
 
 
@@ -73,10 +87,40 @@ def main():
         gap = int(after[1]) - int(before[1]) if after else None
         board.check(f"two lost IDRs in a row are soon made up for: {gap} ms", bool(after) and 3000 < gap < 7000)
         board.check("more than 5 pictures come a second", bool(logged(r"rate fps_x10=(\d{3}|[5-9]\d) ")))
+        before = rate(remote)
+        remote.tap(240, 143)
+        board.check("a tap on the picture is tracked", told(pocket, "track 0.499 0.499 0.186 0.332"))
+        time.sleep(1.5)
+        remote.tap(32, 204)
+        board.check("the X stops it at once, though the camera's answer to the tap was lost", told(pocket, "untrack", 2))
+        time.sleep(1.5)
+        remote.tap(240, 143)
+        told(pocket, "track 0.499")
+        after = rate(remote)
+        remote.picture("track")
+        edge = ((TOP + 99) * board.SIZE + LEFT + int((.7 - .093) * WIDTH) + 1) * 4
+        board.check("its box is where the camera sees it", all(abs(a - b) < 40 for a, b in zip(remote.frame[edge:edge + 3], (76, 217, 100))))
+        print(f"pictures a second: {before:.1f}, and {after:.1f} while tracking")
+        remote.tap(32, 204)
+        board.check("the X stops it", told(pocket, "untrack"))
+        remote.tap(66, 364)
+        time.sleep(.5)
+        remote.tap(290, 198)
+        board.check("the microphone's gain changes and nothing else of its sound", told(pocket, "microphone 3 [19]"))
+        time.sleep(.5)
+        remote.picture("microphone")
+        remote.tap(50, 48)
+        time.sleep(1)
         pocket.send_signal(signal.SIGUSR1)
         board.check("a portrait picture keeps its shape", logged("idr=1 180x320") and shown(remote, "2-portrait", 111))
         pocket.send_signal(signal.SIGUSR1)
         board.check("and back to landscape", logged("idr=1 320x180") and shown(remote, "3-landscape-again", 352))
+        remote.tap(240, 143)
+        tracked = told(pocket, "track 0.499")
+        remote.press_boot(100)
+        time.sleep(1)
+        remote.tap(240, 434)
+        board.check("disconnecting stops the tracking", tracked and told(pocket, "untrack"))
     first = board.log.read_bytes()
     again_if_the_emulator_failed(first)
     with session("--one-idr", "--wakes") as (remote, _):

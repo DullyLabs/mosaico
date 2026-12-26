@@ -5,6 +5,7 @@
 #include "oft_settings.h"
 typedef struct {oft_settings_state_t values;bool busy;unsigned failures;char detail[80];} oft_settings_snapshot_t;
 void oft_udp_settings_snapshot(oft_settings_snapshot_t *out);
+void oft_udp_stop_tracking(void); /* whatever else is under way */
 bool oft_udp_setting(oft_setting_action_t action,unsigned a,unsigned b);
 typedef enum {OFT_UDP_OFF,OFT_UDP_HANDSHAKE,OFT_UDP_REGISTER,OFT_UDP_ENABLE,OFT_UDP_READY,OFT_UDP_FAULT,OFT_UDP_ARMING} oft_udp_state_t;
 typedef struct {

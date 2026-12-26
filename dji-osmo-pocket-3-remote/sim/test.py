@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Drives the Pocket 3 screens and checks what the camera was asked. Run: make && ./test.py [FOLDER for pictures]"""
-import subprocess, sys
+import os, subprocess, sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -12,6 +12,9 @@ TILTING = "boot\ntap 240 284\nwait 150\ntap 240 351\nwait 150\n"
 DISCONNECT = "boot\ntap 240 434\n"
 MENU = READY + "tap 66 364\nwait 150\n"
 GIMBAL = READY + "boot\ntap 240 359\nwait 150\n"
+
+PICTURE = READY + "picture\nwait 150\n"
+def track(x, y, w, h): return f"set 33 {x << 16 | y} {w << 16 | h}"
 
 # name, script, and exactly what was asked (steering has its own checks)
 TESTS = [
@@ -54,20 +57,40 @@ TESTS = [
     ("shapes", "mode photo\n" + MENU + "tap 83 293\nwait 150\ntap 240 160\n", ["set 23 0 3"]),
     ("files", "mode photo\n" + MENU + "tap 240 293\nwait 150\ntap 240 160\n", ["set 24 2 0"]),
     ("timer", "mode photo\n" + MENU + "tap 397 293\nwait 150\ntap 240 160\n", ["set 29 3 0"]),
-    ("orientation", "portrait 0\n" + MENU + "tap 397 415\nwait 6500\n", ["set 30 1 0"]),
-    ("and back to landscape", "portrait 1\n" + MENU + "tap 397 415\n", ["set 30 0 0"]),
-    ("did-not-turn", READY + "picture\n" + "tap 66 364\nwait 150\ntap 397 415\nwait 6500\n", ["set 30 1 0"]),
-    ("no orientation while recording", "recording 1\n" + MENU + "tap 397 415\n", []),
-    ("holding AI turns the picture", READY + "boot\ntap 240 209\nwait 150\ntap 240 434\nwait 150\nai\n", ["remember hold_ai 4", "set 30 1 0"]),
     ("gimbal", GIMBAL, []),
-    ("tilt lock", GIMBAL + "tap 240 160\n", ["set 32 1 0"]),
-    ("FPV", GIMBAL + "tap 397 160\n", ["set 31 2 0"]),
+    ("tilt lock", GIMBAL + "tap 240 160\n", ["set 31 1 0"]),
+    ("FPV", GIMBAL + "tap 397 160\n", ["set 30 2 0"]),
     ("gimbal-while-recording", "recording 1\n" + GIMBAL + "tap 397 160\n", []),
-    ("gimbal speed while recording", "recording 1\n" + GIMBAL + "tap 80 280\n", ["set 33 0 0"]),
+    ("gimbal speed while recording", "recording 1\n" + GIMBAL + "tap 80 280\n", ["set 32 0 0"]),
     ("no gimbal without a camera", "ble 1 0\nwait 200\nboot\ntap 240 359\n", []),
     ("exposure-below", "exposure 8\n" + MENU, []),
+    ("time-left", "card 5000\n" + READY + "picture\nwait 200\n", []),
+    ("time-recording", "card 7300\nrecorded 754\nrecording 1\n" + READY + "picture\ntrack 420 480 180 320\nwait 200\n", []),
+    ("time-short", "portrait 1\ncard 200\n" + READY + "picture\nwait 200\n", []),
+    ("a tap tracks what is under it", PICTURE + "tap 240 143\n", [track(499, 499, 186, 332)]),
+    ("a tap in the corner stays on the picture", PICTURE + "tap 66 46\n", [track(93, 166, 186, 332)]),
+    ("tracks-a-box", PICTURE + "press 100 64\nmove 150 100\nmove 188 162\nrelease\nwait 50\n", [track(227, 348, 250, 494)]),
+    ("a box may end off the picture", PICTURE + "press 380 200\nmove 430 230\nmove 470 300\nrelease\n", [track(948, 893, 102, 212)]),
+    ("tracks in portrait", "portrait 1\n" + PICTURE + "tap 240 143\n", [track(508, 502, 332, 186)]),
+    ("the black beside a portrait picture tracks nothing", "portrait 1\n" + PICTURE + "tap 100 143\n", []),
+    ("tracking", PICTURE + "track 700 500 200 300\nwait 150\n", []),
+    ("tracks another", PICTURE + "track 700 500 200 300\nwait 150\ntap 240 143\n", [track(499, 499, 186, 332)]),
+    ("stops tracking", PICTURE + "track 700 500 200 300\nwait 150\ntap 32 204\nwait 150\ntap 32 204\n", ["stop tracking"]),
+    ("tracks while recording", "recording 1\n" + PICTURE + "tap 240 143\n", [track(499, 499, 186, 332)]),
+    ("the joystick takes over", PICTURE + "track 700 500 200 300\nwait 150\npress 240 362\nmove 300 362\nrelease\n", ["stop tracking"]),
+    ("stops tracking while something else is under way", "recording 1\n" + PICTURE + "track 700 500 200 300\nwait 150\ntap 32 204\n", ["stop tracking"]),
+    ("an old picture tracks nothing", PICTURE + "wait 2500\ntap 240 143\n", []),
+    ("time-plenty", "card 200000\n" + READY + "picture\nwait 200\n", []),
+    ("no picture, nothing to track", READY + "tap 240 143\n", []),
+    ("microphone", "mic 3\n" + MENU, []),
+    ("quieter", "mic 3\n" + MENU + "tap 10 266\nwait 150\n", ["set 34 0 0"]),
+    ("louder", "mic 0\n" + MENU + "press 240 266\nmove 257 266\nmove 290 266\nrelease\nwait 150\n", ["set 34 12 0", "set 34 13 0", "set 34 15 0"]),
+    ("microphone-recording", "recording 1\nmic 3\n" + MENU + "tap 470 266\n", []),
+    ("microphone-muted", "mic 3\nmuted\n" + MENU, []),
+    ("a photo has no sound", "mic 3\nmode photo\n" + MENU + "tap 83 415\n", ["center"]),
+    ("the menu below the microphone", "mic 3\n" + MENU + "tap 83 434\n", ["center"]),
     ("center", MENU + "tap 83 415\n", ["center"]),
-    ("turn", MENU + "tap 240 415\n", ["turn 180"]),
+    ("turn", MENU + "tap 360 415\n", ["turn 180"]),
     ("settings", READY + "boot\n", []),
     ("settings-dimmed", READY + "boot\npress 240 134\nmove 100 134\nmove 20 134\nrelease\nwait 100\n", ["remember brightness 5"]),
     ("brightest", READY + "boot\ntap 470 134\n", ["remember brightness 100"]),
@@ -105,8 +128,8 @@ TESTS = [
 ]
 
 
-def run(script, shot=None):
-    out = subprocess.run([HERE / "build/sim"], input=script + (f"shot {shot}\n" if shot else ""), capture_output=True, text=True, timeout=60)
+def run(script, shot=None, **saved):
+    out = subprocess.run([HERE / "build/sim"], input=script + (f"shot {shot}\n" if shot else ""), capture_output=True, text=True, timeout=60, env=os.environ | saved)
     assert out.returncode == 0, out.stdout + out.stderr
     return out.stdout.splitlines()
 
@@ -142,6 +165,8 @@ def steering():
     if held[-1] != ("0.00", "0.00", "off") or [line[2] for line in held].count("off") != 1: problems.append(f"apps while steering: {held}")
     under = [line for line in run(READY + "press 240 362\nmove 300 280\nhold\nwait 100\nrelease\nwait 100\n" + HOME_APP + "wait 600\n") if "steer" not in line]
     if under != ["disconnect", "switch app 0", "scan"]: problems.append(f"the steering finger closed the list: {under}")
+    gone = run(READY + "ai\n", hold_ai="4")
+    if gone != ["set 22 5 0"]: problems.append(f"a saved Hold AI choice that no longer exists: {gone}")
     return problems
 
 
@@ -151,5 +176,5 @@ with ThreadPoolExecutor(6) as pool:
     problems = [p for p in pool.map(check, TESTS) if p] + stick.result()
 protocol = subprocess.run([HERE / "build/protocol"], capture_output=True, text=True)
 print(protocol.stdout, end="")
-print(*problems, f"{len(TESTS) + 9} screen checks, {len(problems)} failed", sep="\n")
+print(*problems, f"{len(TESTS) + 10} screen checks, {len(problems)} failed", sep="\n")
 sys.exit(bool(problems) or protocol.returncode)

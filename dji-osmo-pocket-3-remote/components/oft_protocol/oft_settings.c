@@ -1,4 +1,5 @@
 #include "oft_settings.h"
+#include <math.h>
 #include <string.h>
 /* Narrow normal-mode settings. OPC9c4e7334 Commands/CameraStatus/CamCap;
  * photo12/13/16/17: o-gs camera command map, validated by GET/capability before
@@ -39,6 +40,13 @@ bool oft_settings_item(const oft_duml_frame_t *f,oft_setting_item_t *item)
     }
     return false;
 }
+static bool read_box(const uint8_t *p,oft_box_t *box)
+{
+    float v[4];uint16_t out[4];memcpy(v,p,sizeof(v));
+    for(unsigned i=0;i<4;i++){if(!isfinite(v[i])||v[i]<0||v[i]>1)return false;out[i]=(uint16_t)lroundf(v[i]*1000);}
+    *box=(oft_box_t){out[0],out[1],out[2],out[3]};return box->w&&box->h;
+}
+static bool mic_known(const uint8_t *p){return (p[17]==0x90||p[17]==0x92)&&(int8_t)p[19]>=-OFT_MIC_ZERO&&(int8_t)p[19]<=OFT_MIC_ZERO;}
 static bool enum_list(const uint8_t *v,size_t n,uint8_t out[8],uint8_t *count)
 {
     // Only explicit compact lists; do not scan arbitrary offsets for plausible IDs.
@@ -112,16 +120,30 @@ size_t oft_settings_build(oft_setting_action_t c,unsigned a,unsigned b,uint16_t 
     case OFT_SET_EV:if(a<0x07||a>0x19||b)return 0;id=0x2e;n=1;p[0]=a;break;
     case OFT_SET_COLOR:if((a&&a!=0x3c&&a!=0x3d)||b)return 0;id=0x42;n=1;p[0]=a;break;
     case OFT_SET_TIMER:if((a&&a!=3&&a!=5&&a!=7)||b)return 0;id=0x4a;n=6;p[1]=1;p[2]=a;break;
-    /* Decision: sent though unproven, to try it: the name is from DJI Mimo, and 1 for portrait a guess from DJI's older SDK. */
-    case OFT_SET_ORIENTATION:if(a>1||b)return 0;id=0xb9;n=1;p[0]=a;break;
     case OFT_SET_GIMBAL:if(a>OFT_GIMBAL_FPV||b)return 0;receiver=set=4;id=0x4c;n=2;p[0]=a==OFT_GIMBAL_FPV?1:2;p[1]=8;break;
     case OFT_SET_TILT_LOCK:if(a>1||b)return 0;receiver=set=4;id=0x50;n=4;p[1]=4;p[2]=1;p[3]=a;break;
     case OFT_SET_GIMBAL_SPEED:if(a>2||b)return 0;receiver=set=4;id=0x50;n=4;p[1]=5;p[2]=1;p[3]=a;break;
+    case OFT_SET_TRACK:
+        id=0xa6;n=21;
+        if(a||b){
+            unsigned x=a>>16,y=a&0xffff,w=b>>16,h=b&0xffff,tag=seq?seq:1;
+            if(!w||!h||2*x<w||2*y<h||2*x+w>2000||2*y+h>2000)return 0;
+            float v[]={x/1000.f,y/1000.f,w/1000.f,h/1000.f};
+            p[0]=1;p[3]=tag;p[4]=tag>>8;memcpy(p+5,v,sizeof(v));
+        }break;
+    case OFT_GET_TRACK:if(a||b)return 0;id=0xa5;n=1;break;
+    case OFT_GET_MIC:if(a||b)return 0;id=0xa0;break;
     case OFT_GET_PHOTO_SIZE:if(a||b)return 0;id=0x13;break;
     case OFT_GET_PHOTO_FILE:if(a||b)return 0;id=0x17;break;
     default:return 0;
     }
     return oft_duml_encode(out,cap,2,receiver,seq,0x40,set,id,p,n);
+}
+size_t oft_settings_build_mic(const oft_settings_state_t *s,unsigned a,uint16_t seq,uint8_t *out,size_t cap)
+{
+    if(!s->mic_valid||a>2*OFT_MIC_ZERO)return 0;
+    uint8_t p[sizeof(s->mic_block)];memcpy(p,s->mic_block,sizeof(p));p[19]=(uint8_t)((int)a-OFT_MIC_ZERO);
+    return oft_duml_encode(out,cap,2,1,seq,0x40,2,0x9f,p,sizeof(p));
 }
 bool oft_settings_allowed(const uint8_t *raw,size_t n)
 {
@@ -140,12 +162,18 @@ bool oft_settings_allowed(const uint8_t *raw,size_t n)
     case 0xe1:if(f.payload_size!=1)return false;c=OFT_SET_MODE;a=f.payload[0];break;
     case 0x12:if(f.payload_size!=2)return false;c=OFT_SET_PHOTO_SIZE;a=f.payload[0];b=f.payload[1];break;
     case 0x16:if(f.payload_size!=1)return false;c=OFT_SET_PHOTO_FILE;a=f.payload[0];break;
+    case 0x9f:return f.payload_size==27&&mic_known(f.payload);
+    case 0xa0:c=OFT_GET_MIC;break;case 0xa5:c=OFT_GET_TRACK;break;
+    case 0xa6:{
+        oft_box_t box;if(f.payload_size!=21)return false;c=OFT_SET_TRACK;
+        if(f.payload[0]){if(!read_box(f.payload+5,&box))return false;a=(unsigned)box.x<<16|box.y;b=(unsigned)box.w<<16|box.h;}
+        break;}
     case 0x13:c=OFT_GET_PHOTO_SIZE;break;case 0x17:c=OFT_GET_PHOTO_FILE;break;
     default:return false;
     }
     size_t sz=oft_settings_build(c,a,b,f.sequence,expected,sizeof(expected));return sz==n&&!memcmp(raw,expected,n);
 }
-void oft_settings_accepted(oft_settings_state_t *s,oft_setting_action_t c,unsigned a)
+void oft_settings_accepted(oft_settings_state_t *s,oft_setting_action_t c,unsigned a,unsigned b,int64_t now)
 {
     switch(c){
     case OFT_SET_EV:s->ev=a;s->ev_valid=true;break;
@@ -154,8 +182,35 @@ void oft_settings_accepted(oft_settings_state_t *s,oft_setting_action_t c,unsign
     case OFT_SET_GIMBAL:s->gimbal=a==OFT_GIMBAL_FPV?a:OFT_GIMBAL_FOLLOW;s->gimbal_valid=true;break;
     case OFT_SET_TILT_LOCK:s->tilt_locked=a;break;
     case OFT_SET_GIMBAL_SPEED:s->gimbal_speed=a;s->gimbal_speed_valid=true;break;
+    case OFT_SET_MIC:s->mic=(int)a-OFT_MIC_ZERO;break;
+    case OFT_SET_TRACK:
+        s->tracking=a||b;s->track_found=false;
+        if(s->tracking){s->box=(oft_box_t){a>>16,a,b>>16,b};s->box_us=s->track_asked_us=now;s->track_stopped_us=0;}
+        else s->track_stopped_us=now;
+        break;
     default:break;
     }
+}
+static bool from_camera(const oft_duml_frame_t *f,uint8_t id,bool reply)
+{return f->sender==1&&f->receiver==2&&f->cmd_set==2&&f->cmd_id==id&&(reply?f->flags==0x80||f->flags==0xc0:!f->flags);}
+bool oft_settings_tracked(oft_settings_state_t *s,const oft_duml_frame_t *f,int64_t now)
+{
+    static const uint8_t none[5];const uint8_t *p=f->payload;oft_box_t box;
+    bool stopped=s->track_stopped_us&&now-s->track_stopped_us<1000000; /* what was sent before it heard */
+    if(from_camera(f,0x89,false)&&f->payload_size==23&&!memcmp(p,none,5)&&read_box(p+7,&box)&&!stopped){
+        s->box=box;s->box_us=now;s->tracking=s->track_found=true;
+    }else if(from_camera(f,0xa5,true)&&(f->payload_size==4||f->payload_size==20)&&!p[0]){
+        if(p[1]==1&&!stopped)s->tracking=s->track_found=true;
+        else if(!p[1]&&s->tracking&&(s->track_found||now-s->track_asked_us>3000000)){s->tracking=false;return !s->track_found;}
+    }
+    return false;
+}
+bool oft_settings_mic(oft_settings_state_t *s,const oft_duml_frame_t *f)
+{
+    if(!from_camera(f,0xa0,true))return false;
+    s->mic_valid=f->payload_size==1+sizeof(s->mic_block)&&!f->payload[0]&&mic_known(f->payload+1);
+    if(s->mic_valid){memcpy(s->mic_block,f->payload+1,sizeof(s->mic_block));s->mic_muted=s->mic_block[17]==0x92;s->mic=(int8_t)s->mic_block[19];}
+    return s->mic_valid;
 }
 bool oft_settings_keepalive(const uint8_t *p,size_t n)
 {return n==8&&!p[0]&&p[1]==1&&p[2]==4&&p[3]==1&&p[4]<=1&&p[5]==5&&p[6]==1&&p[7]<=2;}
@@ -170,14 +225,15 @@ void oft_settings_gimbal(oft_settings_state_t *s,const oft_duml_frame_t *f)
 }
 bool oft_settings_can_set(const oft_settings_state_t *s,oft_camera_state_t cam,oft_setting_action_t c,unsigned a,unsigned b,int64_t now)
 {
-    if(!s||!cam.valid||(cam.recording&&c!=OFT_SET_ZOOM&&c!=OFT_SET_EV&&c<OFT_SET_TILT_LOCK)||cam.transition||cam.playback||now<cam.updated_us||now-cam.updated_us>2000000)return false;
+    if(!s||!cam.valid||(cam.recording&&c!=OFT_SET_ZOOM&&c!=OFT_SET_EV&&(c<OFT_SET_TILT_LOCK||c==OFT_SET_MIC))||cam.transition||cam.playback||now<cam.updated_us||now-cam.updated_us>2000000)return false;
     if(c==OFT_SET_MODE)return (a==1||a==5)&&!b;
     if(c==OFT_SET_VIDEO)return cam.mode==OFT_CAPTURE_VIDEO&&s->video_valid&&oft_settings_video_pair(s,a,b);
     if(c==OFT_SET_ZOOM){unsigned resolution=cam.mode==OFT_CAPTURE_PHOTO?(s->photo_valid&&s->photo_aspect==1?0x10:0):s->resolution;
         return (s->video_valid||cam.mode==OFT_CAPTURE_PHOTO)&&s->lens_valid&&a>=217&&a<=217*oft_settings_zoom_max(cam.raw_mode,resolution)/100&&!b;}
     if(c==OFT_SET_COLOR)return cam.mode==OFT_CAPTURE_VIDEO;
     if(c==OFT_SET_TIMER)return cam.mode==OFT_CAPTURE_PHOTO;
-    if(c>=OFT_SET_EV&&c<=OFT_SET_GIMBAL_SPEED)return true;
+    if(c==OFT_SET_MIC)return cam.mode==OFT_CAPTURE_VIDEO&&s->mic_valid&&a<=2*OFT_MIC_ZERO&&!b;
+    if(c>=OFT_SET_EV&&c<=OFT_SET_TRACK)return true;
     // P3 GET13 returned size0/default and aspect3. Keep size unchanged; only
     // its supported still aspects1(16:9) /3(square), not arbitrary size buckets.
     if(c==OFT_SET_PHOTO_SIZE&&cam.mode==OFT_CAPTURE_PHOTO&&s->photo_valid&&a==s->photo_size&&(b==1||b==3))return true;

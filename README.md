@@ -30,8 +30,10 @@ In the Pocket 3 remote AI records or takes a photo. Held, it switches between ph
 On the camera, set Settings > Wireless Connection > Wi-Fi Frequency to 2.4 GHz, the only band the Mosaico has, and close DJI Mimo. Then turn the camera on near the Mosaico. The first time, tap Confirm on the camera; after that it connects by itself. The camera hands over its Wi-Fi password each time, so there is nothing to type and nothing to lose. The home Wi-Fi and token stay where they are.
 
 - Joystick: put a finger anywhere on it and drag; further is faster, and letting go stops. Or pick Tilting in Settings: hold the disc for a second, then tilt the Mosaico to aim.
-- Three bars: photo or video, zoom, exposure, size, frame rate, color, photo shape, file and timer, center, turn around, orientation. The camera remembers what you set, D-Log M included.
-- Orientation asks the camera for landscape or portrait. Nobody has shown that a Pocket 3 obeys it; turning the camera's screen always works, and the sizes and zoom follow.
+- Tap the picture to track what is there, or drag a box around it. The green X, the joystick and disconnecting end it. The camera does the following, and only the box is drawn here.
+- Beside the picture: the time left on the card, and how long it has been recording.
+- Three bars: photo or video, zoom, exposure, microphone volume, size, frame rate, color, photo shape, file and timer, center, turn around. The camera remembers what you set, D-Log M included.
+- For portrait or landscape, turn the camera's screen or use its own setting; the sizes and zoom follow.
 - Changing the gimbal to or from FPV centers the camera, so it can't be done while recording.
 - The picture is soft so that it comes more often: it is for framing.
 

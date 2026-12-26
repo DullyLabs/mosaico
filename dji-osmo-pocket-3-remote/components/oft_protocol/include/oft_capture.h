@@ -5,6 +5,7 @@ typedef enum {OFT_CAPTURE_UNKNOWN,OFT_CAPTURE_PHOTO,OFT_CAPTURE_VIDEO} oft_captu
 typedef struct {
     oft_capture_mode_t mode;bool valid,recording,transition,playback;
     uint8_t raw_mode;uint32_t flags;int64_t updated_us;
+    bool card;uint32_t left_s;uint16_t recorded_s; /* what fits on the card, and how long it has recorded */
 } oft_camera_state_t;
 typedef enum {OFT_SHUTTER_NONE,OFT_SHUTTER_PHOTO,OFT_SHUTTER_START,OFT_SHUTTER_STOP} oft_shutter_action_t;
 bool oft_capture_status(const oft_duml_frame_t *frame,int64_t now,oft_camera_state_t *out);

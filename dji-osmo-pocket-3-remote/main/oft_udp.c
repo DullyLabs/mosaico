@@ -39,7 +39,7 @@ static oft_settings_snapshot_t settings;
 static struct {oft_setting_action_t action;unsigned a,b;int64_t at;} setting_request;
 static struct {bool active,acknowledged,queried;oft_setting_action_t action;unsigned a,b;uint16_t sequence,verify_sequence;int64_t at;} setting_tx;
 static unsigned subscription_cursor,rejected_subscriptions;
-static int64_t subscription_due,setting_send_due;
+static int64_t subscription_due,setting_send_due,poll_due,untrack_due;static unsigned polls,untracks;static atomic_bool untrack;
 static uint16_t subscription_sequences[OFT_SETTINGS_SUB_COUNT];
 static bool keyframe_pending;
 static uint16_t keyframe_sequence;
@@ -79,11 +79,12 @@ bool oft_udp_setting(oft_setting_action_t c,unsigned a,unsigned b)
 {
     int64_t now=esp_timer_get_time();portENTER_CRITICAL(&mux);
     bool ok=view.state==OFT_UDP_READY&&!view.action_busy&&!head_held&&!view.shutter_busy&&
-        (!settings.busy||c==OFT_SET_ZOOM||c==OFT_SET_EV)&&oft_settings_can_set(&settings.values,view.camera,c,a,b,now);
+        (!settings.busy||c==OFT_SET_ZOOM||c==OFT_SET_EV||c==OFT_SET_MIC||c==OFT_SET_TRACK)&&oft_settings_can_set(&settings.values,view.camera,c,a,b,now);
     if(ok)setting_request=(typeof(setting_request)){c,a,b,now};
     else {strlcpy(settings.detail,"Not available now",sizeof(settings.detail));settings.failures++;}
     portEXIT_CRITICAL(&mux);return ok;
 }
+void oft_udp_stop_tracking(void){atomic_store(&untrack,true);oft_udp_wake();}
 void oft_udp_snapshot(oft_udp_snapshot_t *out){portENTER_CRITICAL(&mux);*out=view;portEXIT_CRITICAL(&mux);}
 bool oft_udp_shutter(int64_t at)
 {
@@ -162,7 +163,7 @@ static bool profile(oft_p3_command_t cmd,int yaw,int pitch,uint16_t *seq_out)
 static bool setting_send(oft_setting_action_t c,unsigned a,unsigned b,uint16_t *seq)
 {
     uint8_t raw[100];uint16_t id=duml_counter;
-    size_t n=oft_settings_build(c,a,b,id,raw,sizeof(raw));
+    size_t n=c==OFT_SET_MIC?oft_settings_build_mic(&settings.values,a,id,raw,sizeof(raw)):oft_settings_build(c,a,b,id,raw,sizeof(raw));
     if(!n||!oft_settings_allowed(raw,n)||!enabled||view.state!=OFT_UDP_READY)return false;
     if(!send_duml(raw,n))return false;
     if(seq)*seq=id;
@@ -195,19 +196,44 @@ static void setting_observed(int64_t now)
 static bool setting_start(oft_setting_action_t c,unsigned a,unsigned b,int64_t now)
 {
     uint16_t seq;setting_send_due=now+100000; // <=10Hz, one pending SET, latest slider input only
-    if(!setting_send(c,a,b,&seq))return false;
+    /* The gain goes into the camera's newest block, so that is read first. */
+    if(!(c==OFT_SET_MIC?setting_send(OFT_GET_MIC,0,0,&seq):setting_send(c,a,b,&seq)))return false;
+    if(c==OFT_SET_TRACK)untracks=0;
     if(c==OFT_SET_GIMBAL)action_cooldown=now+2000000; // it recenters, as an action does
     setting_tx=(typeof(setting_tx)){.active=true,.action=c,.a=a,.b=b,.sequence=seq,.at=now};
     portENTER_CRITICAL(&mux);settings.busy=true;view.settings_busy=true;settings.detail[0]=0;portEXIT_CRITICAL(&mux);return true;
 }
+static bool answers(const oft_duml_frame_t *f,uint8_t id,uint16_t seq)
+{return f->sender==1&&f->receiver==2&&f->cmd_set==2&&f->cmd_id==id&&f->sequence==seq&&(f->flags==0x80||f->flags==0xc0);}
+static void mic_received(const oft_duml_frame_t *f)
+{
+    if(!setting_tx.queried&&answers(f,0xa0,setting_tx.sequence)){
+        setting_tx.queried=true;
+        if(!settings.values.mic_valid)setting_complete(false,"The Pocket 3 refused");
+        else if(!setting_send(OFT_SET_MIC,setting_tx.a,0,&setting_tx.verify_sequence))setting_complete(false,"Not sent");
+    }else if(setting_tx.queried&&answers(f,0x9f,setting_tx.verify_sequence)){
+        if(!f->payload_size||f->payload[0]){setting_complete(false,"The Pocket 3 refused");return;}
+        portENTER_CRITICAL(&mux);oft_settings_accepted(&settings.values,OFT_SET_MIC,setting_tx.a,0,0);portEXIT_CRITICAL(&mux);
+        setting_complete(true,"");
+    }
+}
 static void settings_received(const oft_duml_frame_t *f,int64_t now)
 {
+    portENTER_CRITICAL(&mux);
+    bool nothing=oft_settings_tracked(&settings.values,f,now);oft_settings_mic(&settings.values,f);
+    if(nothing){settings.failures++;strlcpy(settings.detail,"Nothing to track there",sizeof(settings.detail));}
+    portEXIT_CRITICAL(&mux);
+    if(answers(f,0xa0,f->sequence)&&!settings.values.mic_valid){
+        static bool told;if(!told)ESP_LOG_BUFFER_HEX_LEVEL(TAG,f->payload,f->payload_size,ESP_LOG_WARN); /* a microphone it does not know */
+        told=true;
+    }
     if(!f->cmd_set&&f->cmd_id==0x99){
         if(f->sender==0x28&&f->receiver==2&&(f->flags==0x80||f->flags==0xc0)&&f->payload_size){
             for(unsigned i=0;i<OFT_SETTINGS_SUB_COUNT;i++)if(f->sequence==subscription_sequences[i]&&f->payload[0])rejected_subscriptions|=1u<<i;
         }
         portENTER_CRITICAL(&mux);oft_settings_observe(&settings.values,f,now);portEXIT_CRITICAL(&mux);
     }
+    if(setting_tx.active&&setting_tx.action==OFT_SET_MIC){mic_received(f);return;}
     if(setting_tx.active&&f->receiver==2&&(f->flags==0x80||f->flags==0xc0)){
         uint8_t raw[100];oft_duml_frame_t wanted;size_t n=oft_settings_build(setting_tx.action,setting_tx.a,setting_tx.b,setting_tx.sequence,raw,sizeof(raw));
         if(!n||!oft_duml_decode(raw,n,&wanted)||f->sender!=wanted.receiver||f->cmd_set!=wanted.cmd_set)return;
@@ -217,7 +243,7 @@ static void settings_received(const oft_duml_frame_t *f,int64_t now)
         if(expected||verify){
             if(!f->payload_size||f->payload[0]){setting_complete(false,"The Pocket 3 refused");return;}
             if(setting_tx.action>=OFT_SET_EV){
-                portENTER_CRITICAL(&mux);oft_settings_accepted(&settings.values,setting_tx.action,setting_tx.a);portEXIT_CRITICAL(&mux);
+                portENTER_CRITICAL(&mux);oft_settings_accepted(&settings.values,setting_tx.action,setting_tx.a,setting_tx.b,now);portEXIT_CRITICAL(&mux);
                 bool tilt=setting_tx.action==OFT_SET_GIMBAL&&setting_tx.a!=OFT_GIMBAL_FPV;unsigned locked=setting_tx.a==OFT_GIMBAL_TILT_LOCKED;
                 setting_complete(true,"");
                 if(tilt&&!setting_start(OFT_SET_TILT_LOCK,locked,0,now))setting_complete(false,"Not sent");
@@ -236,9 +262,27 @@ static void settings_received(const oft_duml_frame_t *f,int64_t now)
     }
     setting_observed(now);
 }
+/* Apart from the other settings, as a stop must not wait for them. */
+static bool stop_tracking(int64_t now)
+{
+    bool asked=setting_tx.active&&setting_tx.action==OFT_SET_TRACK;
+    portENTER_CRITICAL(&mux);
+    bool queued=setting_request.at&&setting_request.action==OFT_SET_TRACK,any=asked||queued||settings.values.tracking;
+    if(queued)setting_request.at=0;
+    if(any)oft_settings_accepted(&settings.values,OFT_SET_TRACK,0,0,now);
+    portEXIT_CRITICAL(&mux);
+    if(asked)setting_complete(true,"");
+    return any;
+}
 static void settings_tick(int64_t now)
 {
     if(view.state!=OFT_UDP_READY){setting_tx.active=false;portENTER_CRITICAL(&mux);setting_request.at=0;settings.busy=false;view.settings_busy=false;portEXIT_CRITICAL(&mux);return;}
+    if(atomic_exchange(&untrack,false)&&stop_tracking(now)){untracks=3;untrack_due=now;}
+    if(untracks&&now>=untrack_due){untracks--;untrack_due=now+200000;setting_send(OFT_SET_TRACK,0,0,NULL);} /* one could get lost */
+    if(now>=poll_due){ /* both can change on the camera itself */
+        poll_due=now+1000000;setting_send(OFT_GET_TRACK,0,0,NULL);
+        if(!setting_tx.active&&view.camera.mode==OFT_CAPTURE_VIDEO&&!(polls++%5))setting_send(OFT_GET_MIC,0,0,NULL);
+    }
     if(atomic_exchange(&settings_refresh,false)){subscription_cursor=0;subscription_due=now;}
     if((rejected_subscriptions&(1u<<OFT_SUB_VIDEO_CAP))&&view.camera.raw_mode==1){
         portENTER_CRITICAL(&mux);oft_settings_reference_pairs(&settings.values,view.camera.raw_mode);portEXIT_CRITICAL(&mux);
@@ -378,7 +422,7 @@ static void frame_received(const oft_duml_frame_t *f,void *unused)
 static void open_session(const char *ip)
 {
     portENTER_CRITICAL(&mux);memset(&settings,0,sizeof(settings));setting_request.at=0;portEXIT_CRITICAL(&mux);
-    memset(&setting_tx,0,sizeof(setting_tx));subscription_cursor=0;subscription_due=0;setting_send_due=0;rejected_subscriptions=0;
+    memset(&setting_tx,0,sizeof(setting_tx));subscription_cursor=0;subscription_due=0;setting_send_due=poll_due=0;polls=untracks=0;atomic_store(&untrack,false);rejected_subscriptions=0;
     memset(subscription_sequences,0,sizeof(subscription_sequences));atomic_store(&settings_refresh,false);
     shutter=(oft_shutter_tx_t){0};shutter_cooldown=0;atomic_store(&shutter_request,0);
     memset(&wire,0,sizeof(wire));memset(&parser,0,sizeof(parser));oft_control_init(&control);
@@ -485,6 +529,7 @@ static void manager(void *unused)
             if(view.state==OFT_UDP_FAULT&&ble.state<OFT_BLE_READY)state(OFT_UDP_OFF,"");
         }else if(!attempted){attempted=true;open_session(wifi.ip);}
         if(atomic_exchange(&disconnect_requested,false)){
+            if(stop_tracking(esp_timer_get_time())||untracks)for(int i=0;i<2;i++)setting_send(OFT_SET_TRACK,0,0,NULL);
             close_session(false,"Stopping before disconnect");attempted=true;
             /* Leave the STA up briefly so queued center datagrams are not
                immediately flushed by esp_wifi_stop. */

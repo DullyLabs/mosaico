@@ -42,6 +42,8 @@ class Camera(asyncio.DatagramProtocol):
             self.clips.append((sps + pps, pictures))
         self.session = self.streaming = None
         self.asked = []
+        self.box, self.tag, self.tracked = None, bytes(2), 0
+        self.audio = bytes([0xC0, 4, 0x1D, 5, 0, 0, 0, 0, 16, 0, 0, 0, 0, 1, 1, 1, 50, 0x90, 0, 0, 0, 0, 0x90, 0, 0, 0, 0])      # as a real one with a DJI Mic 2
 
     def next_clip(self): self.clips.append(self.clips.pop(0))
 
@@ -85,11 +87,14 @@ class Camera(asyncio.DatagramProtocol):
         """Its state, over and over."""
         gimbal, status, battery = bytearray(49), bytearray(58), bytearray(21)
         status[57], battery[20] = 1, 76
+        struct.pack_into("<II", status, 5, 120000, 60000)
+        struct.pack_into("<H", status, 17, 5000)
         session = self.session
         while self.session == session:
             self.send(1, struct.pack("<HHHHHHHHHHHHH", 0, self.shown & 0xFFFF, 0, 0, 0, self.told & 0xFFFF, 0, 0, self.heard, self.heard, 0, 0, 0))
             self.tell(4, 0, 4, 5, bytes(gimbal))
             self.tell(1, 0, 2, 0x80, bytes(status))
+            if self.box: self.tell(1, 0, 2, 0x89, bytes(5) + self.tag + struct.pack("<4f", self.box[0] + .2, *self.box[1:]))     # it found the subject beside where it was asked
             self.tell(0x0B, 0, 0x0D, 2, bytes(battery))
             await asyncio.sleep(.05)
 
@@ -105,9 +110,9 @@ class Camera(asyncio.DatagramProtocol):
             asyncio.get_running_loop().call_later(.3, self.tell, 0x48, 0x40, 0, 0x81, bytes(64))
         elif kind == 5 and session == self.session:
             self.heard = number
-            for receiver, number, group, command, payload in frames(data[20:]): self.answer(receiver, number, group, command)
+            for receiver, number, group, command, payload in frames(data[20:]): self.answer(receiver, number, group, command, payload)
 
-    def answer(self, receiver, number, group, command):
+    def answer(self, receiver, number, group, command, payload):
         if (receiver, group, command) == (0x48, 0, 0x81): self.tell(0x48, 0x40, 0, 0x82, bytes(64))
         elif (receiver, group, command) == (0x41, 9, 0xA8):
             self.asked.append(number)
@@ -118,6 +123,18 @@ class Camera(asyncio.DatagramProtocol):
             self.idr_due = not refused and not (self.one_idr and self.streaming)
             self.streaming = self.streaming or asyncio.ensure_future(self.stream())
         elif (receiver, group, command) == (4, 4, 0x50): self.tell(4, 0x80, 4, 0x50, bytes([0, 1, 4, 1, 0, 5, 1, 1]), number)
+        elif (receiver, group, command) == (1, 2, 0xA5): self.tell(1, 0x80, 2, 0xA5, bytes([0, bool(self.box)]) + self.tag, number)
+        elif (receiver, group, command) == (1, 2, 0xA6):
+            self.box, self.tag = struct.unpack("<4f", payload[5:]) if payload[0] else None, payload[3:5] if payload[0] else self.tag
+            print("track " + " ".join(f"{n:.3f}" for n in self.box) if self.box else "untrack", flush=True)
+            self.tracked += 1
+            if self.tracked > 1: self.tell(1, 0x80, 2, 0xA6, b"\0", number)     # the first answer gets lost
+        elif (receiver, group, command) == (1, 2, 0xA0): self.tell(1, 0x80, 2, 0xA0, b"\0" + self.audio, number)
+        elif (receiver, group, command) == (1, 2, 0x9F):
+            changed = [i for i in range(27) if payload[i] != self.audio[i]]
+            self.audio = payload
+            print("microphone", struct.unpack_from("b", payload, 19)[0], changed, flush=True)
+            self.tell(1, 0x80, 2, 0x9F, b"\0", number)
         elif (receiver, group, command) == (4, 4, 0x4C): self.tell(4, 0x80, 4, 0x4C, b"\0", number)
 
 

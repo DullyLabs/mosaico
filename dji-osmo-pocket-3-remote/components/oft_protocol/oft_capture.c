@@ -3,12 +3,14 @@
 /* OPC CameraStatus.swift: 02/80 flags@0, recording bit7, playback bit30,
    shooting mode@57. Only ordinary Pocket photo(05) and video(01) enabled.
    Unknown/special modes are never interpreted as video by default. */
+static uint32_t read32(const uint8_t *p){return (uint32_t)p[0]|((uint32_t)p[1]<<8)|((uint32_t)p[2]<<16)|((uint32_t)p[3]<<24);}
 bool oft_capture_status(const oft_duml_frame_t *f,int64_t now,oft_camera_state_t *out)
 {
     if(!f||!out||f->sender!=1||f->receiver!=2||f->cmd_set!=2||f->cmd_id!=0x80||f->flags!=0||f->payload_size<58)return false;
-    const uint8_t *p=f->payload;uint32_t flags=(uint32_t)p[0]|((uint32_t)p[1]<<8)|((uint32_t)p[2]<<16)|((uint32_t)p[3]<<24);
+    const uint8_t *p=f->payload;uint32_t flags=read32(p),total=read32(p+5),left=read32(p+17);
     *out=(oft_camera_state_t){.raw_mode=p[57],.flags=flags,.updated_us=now,
-        .recording=(flags&0x80)!=0,.transition=(flags&0xc0)==0x40,.playback=(flags&0x40000000)!=0};
+        .recording=(flags&0x80)!=0,.transition=(flags&0xc0)==0x40,.playback=(flags&0x40000000)!=0,
+        .card=total&&total!=0xffffffff&&left!=0xffff&&left!=0xffffffff,.left_s=left,.recorded_s=(uint16_t)(p[29]|p[30]<<8)};
     out->mode=p[57]==5?OFT_CAPTURE_PHOTO:p[57]==1?OFT_CAPTURE_VIDEO:OFT_CAPTURE_UNKNOWN;
     out->valid=out->mode!=OFT_CAPTURE_UNKNOWN&&!out->playback;
     return true;

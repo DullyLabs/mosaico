@@ -9,6 +9,9 @@ static void test_camera_mode_and_stale_state(void)
     p[0]=0x80;oft_capture_status(&f,100,&s);TEST_ASSERT_EQUAL(OFT_SHUTTER_STOP,oft_capture_select(s,100));
     p[0]=0;p[57]=5;oft_capture_status(&f,100,&s);TEST_ASSERT_EQUAL(OFT_SHUTTER_PHOTO,oft_capture_select(s,100));
     TEST_ASSERT_EQUAL(OFT_SHUTTER_NONE,oft_capture_select(s,2000101));TEST_ASSERT_EQUAL(OFT_SHUTTER_NONE,oft_capture_select(s,99));
+    p[6]=1;p[17]=0x88;p[18]=0x13;p[29]=0xf2;p[30]=2;oft_capture_status(&f,100,&s);TEST_ASSERT_TRUE(s.card);TEST_ASSERT_EQUAL_UINT(5000,s.left_s);TEST_ASSERT_EQUAL_UINT(754,s.recorded_s);
+    p[17]=0x40;p[18]=0x0d;p[19]=3;oft_capture_status(&f,100,&s);TEST_ASSERT_TRUE(s.card);TEST_ASSERT_EQUAL_UINT(200000,s.left_s);
+    p[17]=p[18]=0xff;p[19]=0;oft_capture_status(&f,100,&s);TEST_ASSERT_FALSE(s.card); // not known
     p[57]=0x17;oft_capture_status(&f,100,&s);TEST_ASSERT_EQUAL(OFT_SHUTTER_NONE,oft_capture_select(s,100));
     f.payload_size=57;TEST_ASSERT_FALSE(oft_capture_status(&f,100,&s));
 }
