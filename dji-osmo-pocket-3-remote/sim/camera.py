@@ -47,7 +47,7 @@ def session(*options):
     try:
         while "ready" not in pocket.stdout.readline(): assert pocket.poll() is None
         with board.Board(fake_pocket.OPTIONS + ["--ble-hci", f"tcp:127.0.0.1:{BLUETOOTH}"]) as remote:
-            logged("oft_ble: advertisement")
+            logged("oft_ble: advertisement type=. maker=2000")
             time.sleep(1.5)
             remote.tap(240, 136)
             yield remote, pocket
@@ -79,7 +79,8 @@ def main():
         board.check("and back to landscape", logged("idr=1 320x180") and shown(remote, "3-landscape-again", 352))
     first = board.log.read_bytes()
     again_if_the_emulator_failed(first)
-    with session("--one-idr") as (remote, _):
+    with session("--one-idr", "--wakes") as (remote, _):
+        board.check("a camera that is slow to say what it is gets found", b"maker=2000" in board.log.read_bytes()[len(first):])
         board.check("a camera that gives one IDR shows it", logged("picture 1 idr=1") and shown(remote, "4-one-idr", 352))
         board.check("it says that no other came", bool(logged("No new IDR came")))
         time.sleep(5)

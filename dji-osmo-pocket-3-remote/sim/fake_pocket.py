@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """A pretend Pocket 3 for Espressif's emulator: pairs over Bluetooth, hands over its hotspot, then streams as the real one does.
 
-./fake_pocket.py BLUETOOTH-PORT CLIP.h264... [--one-idr] [--refuse-second] [--lose-two]   needs Google's bumble. The emulator needs the options in OPTIONS, and prints go to stdout.
-A clip is an IDR and the P pictures after it, and SIGUSR1 turns to the next. --one-idr gives no IDR after the first, as some say the real one does; --refuse-second answers the second request with E1, and --lose-two loses the start of the IDRs for the fourth and fifth."""
+./fake_pocket.py BLUETOOTH-PORT CLIP.h264... [--one-idr] [--refuse-second] [--lose-two] [--wakes]   needs Google's bumble. The emulator needs the options in OPTIONS, and prints go to stdout.
+A clip is an IDR and the P pictures after it, and SIGUSR1 turns to the next. --one-idr gives no IDR after the first, as some say the real one does; --refuse-second answers the second request with E1, and --lose-two loses the start of the IDRs for the fourth and fifth, and --wakes names no model until 3 s after it is first heard, then sends a status byte no log has shown."""
 import asyncio, itertools, re, signal, struct, sys
 from pathlib import Path
 
@@ -148,6 +148,21 @@ async def main():
     wire = await open_transport(f"tcp-server:127.0.0.1:{sys.argv[1]}")
     remote = Controller("remote", host_source=wire.source, host_sink=wire.sink, link=link, public_address="00:11:22:33:44:55")
     remote.random_address = hci.Address("00:11:22:33:44:55", hci.Address.PUBLIC_DEVICE_ADDRESS)
+    noticed = asyncio.Event()
+    heard, hear, turn = set(), remote.on_advertising_pdu, remote.on_hci_le_set_scan_enable_command
+    def hear_once(pdu):
+        """As the real chip does: each device is reported once, until the search starts again."""
+        scanning = remote.le_scan_enable
+        remote.le_scan_enable = scanning and pdu.advertiser_address not in heard
+        if remote.le_scan_enable:
+            heard.add(pdu.advertiser_address)
+            noticed.set()
+        hear(pdu)
+        remote.le_scan_enable = scanning
+    def start_again(command):
+        heard.clear()
+        return turn(command)
+    remote.on_advertising_pdu, remote.on_hci_le_set_scan_enable_command = hear_once, start_again
     host = Host()
     host.controller = Controller("camera", link=link, public_address="AA:BB:CC:DD:EE:FF")
     host.controller.host = host
@@ -162,12 +177,19 @@ async def main():
     write = Characteristic(UUID.from_16_bits(0xFFF5), Characteristic.Properties.WRITE_WITHOUT_RESPONSE, Characteristic.WRITEABLE, CharacteristicValue(write=written))
     device.add_service(Service(UUID.from_16_bits(0xFFF0), [notify, write]))
     await device.power_on()
-    maker = bytes([0xAA, 8, 0x20, 0, 0x80]) + bytes(6)
     device.on("connection", lambda _: print("bluetooth connected", flush=True))
-    await device.start_advertising(auto_restart=True,
-        advertising_data=bytes(AdvertisingData([(AdvertisingData.FLAGS, b"\6"), (AdvertisingData.MANUFACTURER_SPECIFIC_DATA, maker)])),
-        scan_response_data=bytes(AdvertisingData([(AdvertisingData.COMPLETE_LOCAL_NAME, NAME.encode())])))
+    async def advertise(model, status):
+        await device.start_advertising(auto_restart=True,
+            advertising_data=bytes(AdvertisingData([(AdvertisingData.FLAGS, b"\6"), (AdvertisingData.MANUFACTURER_SPECIFIC_DATA, bytes([0xAA, 8, model, 0, status]) + bytes(6))])),
+            scan_response_data=bytes(AdvertisingData([(AdvertisingData.COMPLETE_LOCAL_NAME, NAME.encode())])))
+    wakes = "--wakes" in sys.argv
+    await advertise(0 if wakes else 0x20, 0x80)
     print("ready", flush=True)
+    if wakes:
+        await noticed.wait()
+        await asyncio.sleep(3)
+        await device.stop_advertising()
+        await advertise(0x20, 0x40)
     await wire.source.wait_for_termination()
 
 if __name__ == "__main__": asyncio.run(main())

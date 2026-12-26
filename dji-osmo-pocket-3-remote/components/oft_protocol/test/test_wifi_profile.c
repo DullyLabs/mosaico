@@ -195,14 +195,13 @@ static void test_gimbal_candidate_layout_provenance(void)
     TEST_ASSERT_EQUAL_INT(0x1234,values[0]);TEST_ASSERT_EQUAL_INT(-2,values[1]);TEST_ASSERT_EQUAL_INT(7,values[2]);
     f.payload_size=48;TEST_ASSERT_FALSE(oft_p3_gimbal_candidates(&f,values));
 }
-static void test_cold_and_warm_advertisement(void)
+static void test_advertisement(void)
 {
     uint8_t p[11]={0xaa,8,0x20,0,0x80,1,2,3,4,5,6};
-    TEST_ASSERT_TRUE(oft_p3_advertisement(p,sizeof(p)));
-    p[4]=0xc0;TEST_ASSERT_TRUE(oft_p3_advertisement(p,sizeof(p)));
-    for(size_t n=0;n<11;n++)TEST_ASSERT_FALSE(oft_p3_advertisement(p,n));
-    p[4]=0x40;TEST_ASSERT_FALSE(oft_p3_advertisement(p,sizeof(p)));
-    p[4]=0xc0;p[2]=0x21;TEST_ASSERT_FALSE(oft_p3_advertisement(p,sizeof(p)));
+    for(unsigned status=0;status<256;status++){p[4]=status;TEST_ASSERT_TRUE(oft_p3_advertisement(p,sizeof(p)));}
+    for(size_t n=0;n<4;n++)TEST_ASSERT_FALSE(oft_p3_advertisement(p,n));
+    TEST_ASSERT_TRUE(oft_p3_advertisement(p,4));
+    p[2]=0x21;TEST_ASSERT_FALSE(oft_p3_advertisement(p,sizeof(p)));
     TEST_ASSERT_FALSE(oft_p3_advertisement(NULL,11));
 }
 void oft_wifi_profile_selftests(void)
@@ -218,5 +217,5 @@ void oft_wifi_profile_selftests(void)
     RUN_TEST(test_pending_heartbeat_loss_does_not_block_next);
     RUN_TEST(test_direct_control_reply_before_media_classification);
     RUN_TEST(test_gimbal_candidate_layout_provenance);
-    RUN_TEST(test_cold_and_warm_advertisement);
+    RUN_TEST(test_advertisement);
 }

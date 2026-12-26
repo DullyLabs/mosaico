@@ -18,7 +18,7 @@
 
 /* Callbacks only enqueue bounded work; BLE task owns discovery, auth,
    credentials and every FFF5 write. UI reads copied snapshots, never secrets. */
-enum {EV_WAKE,EV_SYNC,EV_ADV,EV_CONNECTED,EV_MTU,EV_SERVICE,EV_CHAR,EV_DSC,EV_SUBSCRIBED,EV_NOTIFY,EV_RESET};
+enum {EV_WAKE,EV_SYNC,EV_ADV,EV_SEARCHED,EV_CONNECTED,EV_MTU,EV_SERVICE,EV_CHAR,EV_DSC,EV_SUBSCRIBED,EV_NOTIFY,EV_RESET};
 typedef struct {
     uint8_t kind;int status;
     uint16_t connection,a,b,c,size;
@@ -86,6 +86,8 @@ static int gap_event(struct ble_gap_event *e,void *unused)
         v.kind=EV_ADV;v.address_type=e->disc.addr.type;memcpy(v.address,e->disc.addr.val,6);
         v.rssi=e->disc.rssi;v.size=e->disc.length_data;
         if(v.size<=31){memcpy(v.data,e->disc.data,v.size);enqueue(&v);}break;
+    case BLE_GAP_EVENT_DISC_COMPLETE:
+        v.kind=EV_SEARCHED;enqueue(&v);break;
     case BLE_GAP_EVENT_CONNECT:
         v.kind=EV_CONNECTED;v.status=e->connect.status;v.connection=e->connect.conn_handle;enqueue(&v);break;
     case BLE_GAP_EVENT_DISCONNECT:
@@ -116,6 +118,13 @@ static void reset_cb(int reason){event_t e={.kind=EV_RESET,.status=reason};enque
 static void sync_cb(void){event_t e={.kind=EV_SYNC};enqueue(&e);}
 static void host_task(void *p){(void)p;nimble_port_run();nimble_port_freertos_deinit();}
 
+/* In rounds, because the radio reports each device only once a round, and what
+   the camera sends changes as it wakes. */
+static int search(void)
+{
+    struct ble_gap_disc_params p={.passive=0,.itvl=160,.window=80,.filter_duplicates=1};
+    return ble_gap_disc(own_address_type,5000,&p,gap_event,NULL);
+}
 static void scan(void)
 {
     if(!synced||connection!=BLE_HS_CONN_HANDLE_NONE||ble_gap_conn_active())return;
@@ -124,9 +133,7 @@ static void scan(void)
     /* Discovery includes standard SCAN_REQ/SCAN_RSP: names/services may be
        absent from the primary advertisement. No connection or DJI command
        occurs until an explicit selection (or an exact remembered identity). */
-    struct ble_gap_disc_params p={.passive=0,.itvl=160,.window=80,.filter_duplicates=1};
-    int rc=ble_gap_disc(own_address_type,BLE_HS_FOREVER,&p,gap_event,NULL);
-    if(rc)stop_link(true,"BLE scan failed");else state(OFT_BLE_SCANNING,"Tap your Pocket 3 to connect");
+    if(search())stop_link(true,"BLE scan failed");else state(OFT_BLE_SCANNING,"Tap your Pocket 3 to connect");
 }
 static void advertisement(const event_t *e)
 {
@@ -135,7 +142,7 @@ static void advertisement(const event_t *e)
     if(ble_hs_adv_parse_fields(&f,e->data,e->size))return;
     bool fff0=false;for(unsigned i=0;i<f.num_uuids16;i++)if(f.uuids16[i].value==0xfff0)fff0=true;
     bool dji=f.mfg_data_len>=2&&f.mfg_data[0]==0xaa&&f.mfg_data[1]==8;
-    if(dji||fff0)ESP_LOGI(TAG,"advertisement type=%u name=%.*s",e->address_type,(int)f.name_len,f.name?(const char*)f.name:"");
+    if(dji||fff0)ESP_LOGI(TAG,"advertisement type=%u maker=%02x%02x%02x name=%.*s",e->address_type,f.mfg_data_len>2?f.mfg_data[2]:0,f.mfg_data_len>3?f.mfg_data[3]:0,f.mfg_data_len>4?f.mfg_data[4]:0,(int)f.name_len,f.name?(const char*)f.name:"");
     /* Model signature from the already verified Pocket 3 advertisement;
        FFF0 alone is insufficient to operate an unrelated DJI device. */
     bool model=oft_p3_advertisement(f.mfg_data,f.mfg_data_len);
@@ -225,6 +232,10 @@ static void handle(const event_t *e)
         if(rc){stop_link(true,"BLE identity unavailable");return;}synced=true;scan();return;
     }
     if(e->kind==EV_ADV){advertisement(e);return;}
+    if(e->kind==EV_SEARCHED){
+        if(view.state==OFT_BLE_SCANNING&&!ble_gap_disc_active()&&search())stop_link(true,"BLE scan failed");
+        return;
+    }
     if(e->kind==EV_RESET){stop_link(true,"BLE security/host error; stopped");return;}
     if(e->kind==EV_CONNECTED){
         if(e->status){stop_link(true,"Connection failed; tap Scan to retry");return;}

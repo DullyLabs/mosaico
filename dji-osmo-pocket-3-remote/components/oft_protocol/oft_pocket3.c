@@ -86,10 +86,8 @@ bool oft_p3_battery(const oft_duml_frame_t *f,uint8_t *percent)
 }
 bool oft_p3_advertisement(const uint8_t *p,size_t n)
 {
-    /* Same owner's Pocket3: warm 20 00 80 and cold 20 00 C0. The fifth
-       manufacturer byte is not an immutable model ID. Do not admit unseen
-       model prefixes or arbitrary flag values based on DJI company ID alone. */
-    return p&&n>=11&&p[0]==0xaa&&p[1]==8&&p[2]==0x20&&p[3]==0&&(p[4]==0x80||p[4]==0xc0);
+    /* The byte after the model is a status that changes, so it is not checked. */
+    return p&&n>=4&&p[0]==0xaa&&p[1]==8&&p[2]==0x20&&p[3]==0;
 }
 size_t oft_p3_registration_reply(const oft_duml_frame_t *r,uint8_t *out,size_t cap)
 {
