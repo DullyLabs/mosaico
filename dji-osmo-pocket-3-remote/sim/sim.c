@@ -1,5 +1,5 @@
 // Runs the Pocket 3 screens on a Mac against a pretend camera, driven by lines on stdin: those of ../../common/sim/screen.h, and
-//   ble STATE CHOICES | wifi STATE | udp STATE | mode video|photo | recording 0|1 | tilt CALIBRATED TRACKING | limit MASK | picture | said WORDS | battery PERCENT CHARGING | calls
+//   ble STATE CHOICES | wifi STATE | udp STATE | mode video|photo | recording 0|1 | tilt CALIBRATED TRACKING | limit MASK | picture | said WORDS | battery PERCENT CHARGING | hold
 #include "../../common/platform.h"
 #include "../../common/sim/screen.h"
 #include "../main/ui.h"
@@ -20,7 +20,7 @@ static bool steering;
 
 int64_t esp_timer_get_time(void) { return (int64_t)ticks() * 1000 + 1; }
 void platform_tick(void) {}
-void platform_switch_app(void) { printf("switch app\n"); }
+void platform_switch_app(int app) { printf("switch app %d\n", app); }
 void touch_tilt_area(const lv_area_t *area, bool enabled) {}
 
 void oft_udp_snapshot(oft_udp_snapshot_t *out) { *out = udp; }
@@ -99,6 +99,7 @@ int main(void) {
         else if (!strcmp(word, "limit")) udp.head_limit_mask = a;
         else if (!strcmp(word, "picture")) { pictures++; pictured = esp_timer_get_time(); }
         else if (!strcmp(word, "said")) snprintf(udp.shutter_detail, sizeof udp.shutter_detail, "%s", rest);
+        else if (!strcmp(word, "hold")) { ui_show_apps(); run(40); }
         else if (!strcmp(word, "battery")) ui_set_battery(a, b);
         else { printf("unknown: %s", line); return 1; }
     }

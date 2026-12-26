@@ -12,7 +12,8 @@ typedef struct {
     oft_udp_state_t state;char detail[64];
     unsigned packets,media_packets,bytes,acks,frames,invalid_packets,ambiguous_status;
     unsigned registrations,enable_count,heartbeat_sent,heartbeat_replies;
-    unsigned keyframe_requests,keyframe_replies,keyframe_failures;
+    /* keyframe_replies equals keyframe_requests once the last was accepted. Failures are those in a row since, for keyframe_reason. */
+    unsigned keyframe_requests,keyframe_replies,keyframe_failures;char keyframe_reason[24];
     int64_t keyframe_sent_us;bool keyframe_pending;
     unsigned commands,nonzero_commands,zero_commands,control_failures;
     uint32_t max_ack_gap_us,stack_free;

@@ -1,7 +1,7 @@
 # Fetches LVGL, the release Espressif's own board package pins, and builds it for one app's simulator with its $(LVGL_FLAGS).
 LVGL = ../../common/sim/build/lvgl
 CFLAGS = -std=gnu17 -O2 -Wall -Wno-unused-parameter -Wno-format-zero-length -I../../common -I$(LVGL) -DLV_CONF_INCLUDE_SIMPLE $(LVGL_FLAGS)
-COMMON = ../../common/parts.c $(wildcard ../../common/fonts/*.c)
+COMMON = ../../common/apps.c ../../common/parts.c $(wildcard ../../common/fonts/*.c)
 HEADERS = $(wildcard ../../common/*.h ../../common/*/*.h)
 
 build/liblvgl.a: ../../common/lv_conf.h | $(LVGL)

@@ -1,18 +1,18 @@
 #include "ui.h"
-#include "../../common/parts.h"
+#include "../../common/apps.h"
 #include "../../common/platform.h"
 #include "../../common/fonts/icons.h"
 #include <stdio.h>
 #include <string.h>
 #include <time.h>
 
-typedef enum { HOME, LIGHTS_PAGE, MAIN_PAGE, SIDE_PAGE, AIRCON, MODE_FAN, TIMER, SETTINGS, WIFI, PASSWORD } page_t;
+typedef enum { HOME, LIGHTS_PAGE, MAIN_PAGE, SIDE_PAGE, AIRCON, MODE_FAN, TIMER, SETTINGS, WIFI, PASSWORD, APPS } page_t;
 
 static struct {
-    page_t page;
+    page_t page, under_apps;
     lv_obj_t *screen;
     // The header, or the home's top line.
-    lv_obj_t *title, *status, *power, *power_icon, *clock, *battery, *pocket;
+    lv_obj_t *title, *status, *power, *power_icon, *clock, *battery, *settings;
     lv_obj_t *cards[8], *texts[8], *marks[8];
     lv_obj_t *fill, *knob[3], *fans[FANS], *again;
     lv_obj_t *field;
@@ -157,7 +157,8 @@ static void link_button(int slot, int x, int y, int w, int h, const char *name, 
 
 static const page_t parents[] = {HOME, HOME, LIGHTS_PAGE, LIGHTS_PAGE, HOME, AIRCON, AIRCON, HOME, HOME, WIFI};
 static void go_back(lv_event_t *e) {
-    if (ui.page == PASSWORD) return ui_show_wifi();
+    if (ui.page == APPS && ui.under_apps != WIFI) return show(ui.under_apps);
+    if (ui.page == APPS || ui.page == PASSWORD) return ui_show_wifi();
     if (ui.page == WIFI) platform_wifi_resume();
     show(parents[ui.page]);
 }
@@ -249,14 +250,13 @@ static void refresh_choices(void) {
 }
 
 static void tap_clock(lv_event_t *e) { if (v.link == OFFLINE) ui_show_wifi(); }
-static void tap_pocket(lv_event_t *e) { platform_switch_app(); }
 static void tap_battery(lv_event_t *e) { ui.detailed = !ui.detailed; ui_refresh(); }
 
 static void build_home(void) {
     button(ui.screen, 0, 0, 186, 46, 0, lv_color_black(), tap_clock, 0);
     button(ui.screen, 294, 0, 186, 46, 0, lv_color_black(), tap_battery, 0);
-    ui.pocket = button(ui.screen, 186, 0, 108, 46, 0, lv_color_black(), tap_pocket, 0);
-    lv_obj_align(text(ui.pocket, &text24, DIM, "Pocket 3"), LV_ALIGN_TOP_MID, 0, 10);
+    ui.settings = button(ui.screen, 186, 0, 108, 46, 0, lv_color_black(), open_page, SETTINGS);
+    lv_obj_align(text(ui.settings, &text24, DIM, "Settings"), LV_ALIGN_TOP_MID, 0, 10);
     ui.clock = text(ui.screen, &text24, DIM, "");
     lv_obj_set_pos(ui.clock, 40, 10);
     ui.battery = text(ui.screen, &text24, DIM, "");
@@ -271,7 +271,7 @@ static void refresh_home(void) {
     if (v.home.utc_offset) clock_text(now(), words, sizeof words); else *words = 0;
     set_text(ui.clock, v.link == OFFLINE ? "Set up Wi-Fi" : words);
     set_text_color(ui.clock, v.link == OFFLINE ? TEXT : DIM);
-    lv_obj_set_flag(ui.pocket, LV_OBJ_FLAG_HIDDEN, ui.detailed);
+    lv_obj_set_flag(ui.settings, LV_OBJ_FLAG_HIDDEN, ui.detailed);
     if (ui.detailed) snprintf(words, sizeof words, "%s", ui.detail);
     else snprintf(words, sizeof words, ui.percent < 0 ? "" : ui.charging ? "Charging %d%%" : "%d%%", ui.percent);
     set_text(ui.battery, words);
@@ -686,9 +686,24 @@ void ui_wifi_failed(void) {
     if (ui.page == PASSWORD) set_status("Could not join", "");
 }
 
+// MARK: - Apps
+
+static void pick_app(int app) {
+    platform_switch_app(app);
+    apps_say("Not installed");
+}
+static void build_apps(void) { apps_build(ui.screen, 0, go_back, pick_app); }
+
+void ui_show_apps(void) {
+    if (ui.page == APPS) return;
+    platform_tick();
+    ui.under_apps = ui.page;
+    show(APPS);
+}
+
 // MARK: - Pages
 
-static void (*const builders[])(void) = {build_home, build_lights, build_light, build_light, build_aircon, build_mode_fan, build_timer, build_settings, build_wifi, build_password};
+static void (*const builders[])(void) = {build_home, build_lights, build_light, build_light, build_aircon, build_mode_fan, build_timer, build_settings, build_wifi, build_password, build_apps};
 static void (*const refreshers[])(void) = {refresh_home, refresh_lights, refresh_light, refresh_light, refresh_aircon, refresh_mode_fan, refresh_timer, refresh_settings};
 
 static void show(page_t page) {
@@ -708,7 +723,7 @@ static void show(page_t page) {
 }
 
 void ui_init(void) { show(HOME); }
-void ui_go_home(void) { show(HOME); }
+void ui_go_home(void) { if (ui.page == APPS) ui.under_apps = HOME; else show(HOME); }
 
 void ui_refresh(void) {
     v = home_view();
@@ -724,14 +739,12 @@ void ui_all_off(void) {
     if (ui_is_setting_up()) return;
     platform_tick();
     home_all_off();
-    ui_go_home();
+    show(HOME);
 }
-void ui_show_settings(void) {
-    if (ui_is_setting_up()) return;
-    platform_tick();
-    show(SETTINGS);
+bool ui_is_setting_up(void) {
+    page_t page = ui.page == APPS ? ui.under_apps : ui.page;
+    return page == WIFI || page == PASSWORD;
 }
-bool ui_is_setting_up(void) { return ui.page == WIFI || ui.page == PASSWORD; }
 
 void ui_set_battery(int percent, bool charging) {
     ui.percent = percent;

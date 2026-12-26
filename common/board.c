@@ -179,9 +179,12 @@ void board_deep_sleep(void) {
 }
 
 // Decision: two apps with a restart between them, not one: the two are never needed at once.
-void board_switch_app(void) {
-    // Of two app partitions, the next to update is the other one. The choice outlives a power-off.
-    if (esp_ota_set_boot_partition(esp_ota_get_next_update_partition(NULL)) == ESP_OK) esp_restart();
+void board_switch_app(int app) {
+    // It refuses an empty partition. The choice outlives a power-off.
+    if (esp_ota_set_boot_partition(esp_partition_find_first(ESP_PARTITION_TYPE_APP, ESP_PARTITION_SUBTYPE_APP_OTA_0 + app, NULL)) != ESP_OK) return;
+    // Held through the restart, it could start install mode.
+    while (!gpio_get_level(PIN_BOOT)) vTaskDelay(1);
+    esp_restart();
 }
 
 bool board_battery(int *percent, int *milliamps, int *microamp_hours) {

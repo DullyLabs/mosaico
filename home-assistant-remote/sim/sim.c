@@ -17,7 +17,7 @@ static void changed(void) { dirty = true; }
 static void before_frame(void) { if (dirty) { dirty = false; ui_refresh(); } }
 
 void platform_tick(void) {}
-void platform_switch_app(void) { printf("switch app\n"); }
+void platform_switch_app(int app) { printf("switch app %d\n", app); }
 void platform_wifi_scan(void) {
     static const char *const names[] = {"Example", "Example 5G", "Router-1234", "A neighbour with a very long name", "Guest", "Cafe"};
     ui_wifi_found(names, 6);
@@ -48,7 +48,11 @@ int main(int argc, char **argv) {
         if (sscanf(line, "%15s %199[^\n]", word, rest) < 1 || *word == '#') continue;
         sscanf(rest, "%d %d", &a, &b);
         if (screen_command(word, a, b, rest)) continue;
-        if (!strcmp(word, "calls")) { printf("calls:\n%s", fake_ha_calls); *fake_ha_calls = 0; }
+        if (!strcmp(word, "calls")) {
+            for (int i = 0; i < 150 && !home_is_idle(); i++) run(20);        // a busy Mac sends them late
+            printf("calls:\n%s", fake_ha_calls);
+            *fake_ha_calls = 0;
+        }
         else if (!strcmp(word, "set")) fake_ha_set(rest, rest + 2);
         else if (!strcmp(word, "delay")) fake_ha_delay_ms = a;
         else if (!strcmp(word, "status")) fake_ha_status = a;
@@ -60,7 +64,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(word, "wifi")) ui_show_wifi();
         else if (!strcmp(word, "home")) ui_go_home();
         else if (!strcmp(word, "boot")) { ui_all_off(); run(40); }
-        else if (!strcmp(word, "hold")) { ui_show_settings(); run(40); }
+        else if (!strcmp(word, "hold")) { ui_show_apps(); run(40); }
         else if (!strcmp(word, "view")) {
             view_t v = home_view();
             for (int i = 0; i < LIGHTS; i++) printf("light%d on=%d bri=%d colored=%d kelvin=%d hue=%d sat=%d missing=%d status=%d\n", i, v.home.light[i].on, v.home.light[i].bri,

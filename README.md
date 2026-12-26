@@ -1,6 +1,6 @@
 # Mosaico apps
 
-Two apps on Espressif's 480×480 touchscreen gadget, in C with LVGL and ESP-IDF 6.1.1: the lights and the aircon at home, and a remote with live picture for a DJI Osmo Pocket 3. One runs at a time. "Pocket 3" on the home screen and "Home remote" in the other restart into each other, and turning it on starts the one used last.
+Two apps on Espressif's 480×480 touchscreen gadget, in C with LVGL and ESP-IDF 6.1.1: the lights and the aircon at home, and a remote with live picture for a DJI Osmo Pocket 3. One runs at a time: hold BOOT in either for the list of apps and tap one. Turning it on starts the one used last.
 
 ![The Home Assistant remote](pr-assets/home-assistant-remote.png)
 
@@ -9,7 +9,7 @@ Two apps on Espressif's 480×480 touchscreen gadget, in C with LVGL and ESP-IDF 
   - `main/`: Wi-Fi, sleep and the buttons.
   - `sim/`: the same screens on a Mac against a fake Home Assistant.
 - [`dji-osmo-pocket-3-remote/`](dji-osmo-pocket-3-remote): the camera remote. Its `sim/` has a pretend camera and also runs the protocol tests.
-- [`common/`](common): what both use: the screen, touch, battery gauge and app switch (`board.c`), drawing parts, fonts, LVGL's settings and the flash layout.
+- [`common/`](common): what both use: the screen, touch, battery gauge and app switch (`board.c`), the list of apps (`apps.c`), drawing parts, fonts, LVGL's settings and the flash layout.
 
 To test either app: `cd <app>/sim && make && ./test.py`
 
@@ -18,12 +18,12 @@ To test either app: `cd <app>/sim && make && ./test.py`
 | Button | Screen on | Asleep | Off |
 |---|---|---|---|
 | AI | Sleeps | Wakes | Nothing |
-| BOOT | Turns off both lights and the aircon. Held: Settings | Nothing | Held while pressing POWER: install mode |
+| BOOT | Turns off both lights and the aircon. Held: the list of apps | Nothing | Held while pressing POWER: install mode |
 | POWER | Turns off | Turns off | Turns on |
 
-A touch doesn't wake the screen. What Settings changes goes back to normal at 21:00 and 07:00, and when it is switched off or changes apps. The normal values are in `home-assistant-remote/app/ui.c`: 60% by day, 5% by night, screen off after 15 s, vibration on.
+A touch doesn't wake the screen. Settings is at the top of Home. What it changes goes back to normal at 21:00 and 07:00, and when it is switched off or changes apps. The normal values are in `home-assistant-remote/app/ui.c`: 60% by day, 5% by night, screen off after 15 s, vibration on.
 
-In the Pocket 3 remote AI records or takes a photo, and BOOT does nothing while it runs. Without a camera it sleeps after three minutes.
+In the Pocket 3 remote AI records or takes a photo, and BOOT only lists the apps, when held. Without a camera it sleeps after three minutes.
 
 ## The Pocket 3
 
@@ -56,6 +56,8 @@ The token and the Wi-Fi password are only ever on the Mosaico. The built app hol
 `common/sim/board.py` runs both apps on Espressif's [emulator](https://github.com/espressif/esp-emulator) of the Mosaico and switches between them, with the made-up home inside. It needs the DJI app's normal build and this one of each app:
 
     idf.py -B build-emulator -DSDKCONFIG=build-emulator/sdkconfig "-DSDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.emulator" build
+
+`dji-osmo-pocket-3-remote/sim/camera.py` then connects the camera remote to a pretend Pocket 3 and checks its picture. It also needs Google's [Bumble](https://github.com/google/bumble) for the Bluetooth.
 
 ## License
 

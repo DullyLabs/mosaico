@@ -2,19 +2,21 @@
 """Runs the built apps on Espressif's emulator of a Mosaico and switches between them. Nothing here is real: not the network, the home or the camera.
 
 ./board.py EMULATOR-FOLDER [PICTURES-FOLDER]   with ESP-IDF's export.sh loaded, after the three builds in the README.
-EMULATOR-FOLDER holds esp-emu and mosaico/, from the binary and the examples kit at https://github.com/espressif/esp-emulator/releases."""
-import os, re, socket, struct, subprocess, sys, tempfile, time, zlib
+EMULATOR-FOLDER holds esp-emu and mosaico/, with button/pushbutton.wasm copied into it, from the binary and the examples kit at https://github.com/espressif/esp-emulator/releases."""
+import binascii, json, os, re, socket, struct, subprocess, sys, tempfile, time, zlib
 from pathlib import Path
 
 APPS = Path(__file__).resolve().parents[2]
 EMULATOR = Path(sys.argv[1]).resolve()
 PICTURES = Path(sys.argv[2]).resolve() if len(sys.argv) > 2 else None
-SIZE, NVS, NVS_SIZE, PORT = 480, 0x9000, 0x6000, 5556
+SIZE, NVS, NVS_SIZE = 480, 0x9000, 0x6000
+with socket.create_server(("127.0.0.1", 0)) as free: PORT = free.getsockname()[1]
 work = Path(tempfile.mkdtemp())
 flash, log = work / "flash.bin", work / "log.txt"
 
 
-def build_flash():
+def build_flash(app=0):
+    """`app` is the one that starts: 0 the home remote, 1 the camera remote."""
     wifi = b"myssid".ljust(32, b"\0") + b"mypassword".ljust(64, b"\0")
     (work / "nvs.csv").write_text("key,type,encoding,value\nha,namespace,,\ntoken,data,string,not-a-token\n"
                                   f"wifi,data,hex2bin,{wifi.hex()}\n")
@@ -26,21 +28,28 @@ def build_flash():
                      (0x10000, "home-assistant-remote/build-emulator/home_rc.bin"), (0x200000, "dji-osmo-pocket-3-remote/build-emulator/pocket3_rc.bin"), (0x500000, "home-assistant-remote/build-emulator/ota_data_initial.bin")):
         data = (APPS / file).read_bytes()
         image[at:at + len(data)] = data
+    if app: image[0x500000:0x500020] = struct.pack("<I24sI", app + 1, b"\xff" * 24, binascii.crc32(struct.pack("<I", app + 1), 0xFFFFFFFF))
     flash.write_bytes(image)
+    board = json.loads((EMULATOR / "mosaico/board.json").read_text())
+    board["parts"]["boot"] = {"module": "pushbutton.wasm", "pins": {"A": 61}}
+    for part in board["parts"].values(): part["module"] = str(EMULATOR / "mosaico" / part["module"])
+    (work / "board.json").write_text(json.dumps(board))
 
-def use_release():
-    image, app = bytearray(flash.read_bytes()), (APPS / "dji-osmo-pocket-3-remote/build/pocket3_rc.bin").read_bytes()
+def replace_pocket3(app):
+    image = bytearray(flash.read_bytes())
     image[0x200000:0x200000 + len(app)] = app
     flash.write_bytes(image)
 
 
 class Board:
-    """One power-on. What it writes to flash is kept for the next."""
+    """One power-on. What it writes to flash is kept for the next. `options` are the emulator's: its radios, unless told otherwise, find no network the apps know."""
+    def __init__(self, options=("--wifi-ssid", "emulator", "--wifi-password", "")): self.options = options
+
     def __enter__(self):
         self.out = open(log, "ab")
         elfs = [APPS / "home-assistant-remote/build-emulator/home_rc.elf", APPS / "dji-osmo-pocket-3-remote/build-emulator/pocket3_rc.elf"]
-        self.run = subprocess.Popen([EMULATOR / "esp-emu", "--chip", "esp32s31", "--firmware", flash, "--save-state", "--wifi-ssid", "emulator", "--wifi-password", "", "--console", "usb-jtag", "--elf", *elfs,
-                                     "--cosim-board", EMULATOR / "mosaico/board.json", "--control-tcp", f"127.0.0.1:{PORT}"],
+        self.run = subprocess.Popen([EMULATOR / "esp-emu", "--chip", "esp32s31", "--firmware", flash, "--save-state", *self.options, "--console", "usb-jtag", "--elf", *elfs,
+                                     "--cosim-board", work / "board.json", "--control-tcp", f"127.0.0.1:{PORT}"],
                                     stdin=subprocess.DEVNULL, stdout=self.out, stderr=subprocess.STDOUT)
         self.frame = bytearray(SIZE * SIZE * 4)
         for _ in range(100):
@@ -59,6 +68,12 @@ class Board:
         return self.lines.readline().strip()
 
     def tap(self, x, y): self.ask(f"part touch input tap:{x},{y}")
+
+    def press_boot(self, ms):
+        self.ask("part boot input press")
+        self.ask(f"part boot input release after {ms}")
+        while self.ask("part pending") != "ok 0": time.sleep(.1)
+        time.sleep(1)
 
     def picture(self, name):
         data = bytes.fromhex(self.ask("part display render").removeprefix("ok").strip())
@@ -96,38 +111,66 @@ def check(name, result):
 def secrets_kept(board): return all(word in board.nvs() for word in (b"not-a-token", b"myssid", b"mypassword"))
 
 
-build_flash()
-with Board() as board:
-    check("a fresh install starts the home remote", starts("home"))
-    time.sleep(6)
-    board.picture("1-home")
-    board.tap(240, 22)
-    check("Pocket 3 restarts into the camera remote", starts("pocket3"))
-    time.sleep(6)
-    board.picture("2-pocket3")
-    check("it looks for the camera over Bluetooth", b"GAP procedure initiated" in log.read_bytes() or b"BLE HCI: Reset" in log.read_bytes())
-    check("its motion sensor is on", "configured=true" in board.ask("part imu state"))
-    check("the camera remote leaves the Wi-Fi password and token alone", secrets_kept(board))
-with Board() as board:
-    check("after a power-off the camera remote starts again", starts("pocket3"))
-    time.sleep(4)
-    board.tap(360, 430)
-    check("Home remote restarts into the home remote", starts("home"))
-    time.sleep(6)
-    board.picture("3-home-again")
-    check("the motion sensor is off again", "configured=false" in board.ask("part imu state"))
-    check("the Wi-Fi password and token are still there", secrets_kept(board))
-with Board() as board:
-    check("after a power-off the home remote starts again", starts("home"))
-    time.sleep(3)
-    board.tap(240, 22)
-    starts("pocket3")
-    time.sleep(1)
-use_release()
-with Board() as board:
-    check("the release build of the camera remote starts after a power-off", starts("pocket3"))
-text = log.read_text(errors="replace")
-crashes = re.findall(r".*(?:Guru Meditation|Firmware abort|assert failed|lockup|Illegal instruction|Task watchdog got).*", text)
-check("nothing crashed", not crashes)
-print(*crashes[:5], f"log: {log}", sep="\n")
-sys.exit(bool(failed))
+HOME, POCKET3 = (240, 155), (240, 270)      # in the list of apps
+
+def main():
+    build_flash()
+    replace_pocket3(b"\xff" * 0x300000)
+    with Board() as board:
+        starts("home")
+        time.sleep(6)
+        board.press_boot(800)
+        board.tap(*POCKET3)
+        check("an app that is not installed is not switched to", not starts("pocket3", 5))
+        board.picture("0-not-installed")
+    build_flash()
+    with Board() as board:
+        check("a fresh install starts the home remote", starts("home"))
+        time.sleep(6)
+        board.picture("1-home")
+        board.press_boot(150)
+        board.tap(*POCKET3)
+        check("a short press of BOOT does not list the apps in the home remote", not starts("pocket3", 4))
+        board.press_boot(800)
+        board.picture("1-home-apps")
+        board.tap(*POCKET3)
+        check("Pocket 3 restarts into the camera remote", starts("pocket3"))
+        time.sleep(6)
+        board.picture("2-pocket3")
+        check("it looks for the camera over Bluetooth", b"GAP procedure initiated" in log.read_bytes() or b"BLE HCI: Reset" in log.read_bytes())
+        check("its motion sensor is on", "configured=true" in board.ask("part imu state"))
+        check("the camera remote leaves the Wi-Fi password and token alone", secrets_kept(board))
+    with Board() as board:
+        check("after a power-off the camera remote starts again", starts("pocket3"))
+        time.sleep(4)
+        board.press_boot(150)
+        board.tap(*HOME)
+        check("a short press of BOOT does nothing in the camera remote", not starts("home", 4))
+        board.press_boot(800)
+        board.picture("2-pocket3-apps")
+        board.tap(*HOME)
+        check("Home restarts into the home remote", starts("home"))
+        time.sleep(6)
+        board.picture("3-home-again")
+        check("the motion sensor is off again", "configured=false" in board.ask("part imu state"))
+        check("the Wi-Fi password and token are still there", secrets_kept(board))
+    with Board() as board:
+        check("after a power-off the home remote starts again", starts("home"))
+        time.sleep(3)
+        board.ask("part boot input press")
+        time.sleep(3)
+        board.tap(*POCKET3)
+        check("with BOOT still down it waits", not starts("pocket3", 4))
+        board.ask("part boot input release")
+        check("and restarts when BOOT is let go", starts("pocket3"))
+        time.sleep(1)
+    replace_pocket3((APPS / "dji-osmo-pocket-3-remote/build/pocket3_rc.bin").read_bytes())
+    with Board() as board:
+        check("the release build of the camera remote starts after a power-off", starts("pocket3"))
+    text = log.read_text(errors="replace")
+    crashes = re.findall(r".*(?:Guru Meditation|Firmware abort|assert failed|lockup|Illegal instruction|Task watchdog got).*", text)
+    check("nothing crashed", not crashes)
+    print(*crashes[:5], f"log: {log}", sep="\n")
+    sys.exit(bool(failed))
+
+if __name__ == "__main__": main()

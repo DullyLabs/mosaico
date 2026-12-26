@@ -7,11 +7,12 @@ from pathlib import Path
 HERE = Path(__file__).parent
 MAIN, SIDE, AC, TIMER = ('"entity_id":"%s"' % e for e in ("light.desk", "light.shelf", "climate.example", "timer.example_off"))
 LIGHTS, AIRCON, BACK, POWER = "tap 200 150\n", "tap 150 370\n", "tap 54 48\n", "tap 426 48\n"
+SETTINGS, HOME_APP, POCKET3 = "tap 240 22\n", "tap 240 155\nwait 100\n", "tap 240 270\nwait 100\n"
 MODE, TIMERS = AIRCON + "tap 100 425\n", AIRCON + "tap 350 425\n"
 OFF = "set A off|26|quiet|heat\n"
 ALL_OFF = [f"light/turn_off {{{MAIN}}}", f"light/turn_off {{{SIDE}}}", f'climate/set_hvac_mode {{{AC},"hvac_mode":"off"}}']
 FRESH = "home\nnetwork 0\nnetwork 1\nwait 200\n"   # reads what `set` changed
-DAY, NIGHT = "hour 14\n" + FRESH + "hold\n", "hour 22\n" + FRESH + "hold\n"
+DAY, NIGHT = "hour 14\n" + FRESH + SETTINGS, "hour 22\n" + FRESH + SETTINGS
 CHANGED = DAY + "tap 460 170\ntap 300 306\ntap 240 426\n"
 
 # name, script, the exact calls, and what `view` must hold
@@ -89,10 +90,19 @@ TESTS = [
     ("bright from seven", "hour 7\n" + FRESH, [], ["brightness=60 "]),
     ("lights off by day stays bright", "hour 14\nset M off|0|-|0|0|0\nset S off|0|-|0|0|0\n" + FRESH, [], ["light0 on=0", "light1 on=0", "brightness=60 "]),
     ("Settings: screen off time and vibration", DAY + "tap 300 306\ntap 240 426\n", [], ["brightness=60 off=60 buzz=0"]),
-    ("Settings goes back to Home", "hold\n" + BACK + "tap 388 370\nwait 400\n", ALL_OFF[2:], ["ac mode=0"]),
-    ("Settings does not open during Wi-Fi setup", "wifi\nhold\ntap 240 426\nwait 100\n", [], ["buzz=1"]),
-    ("BOOT turns everything off from Settings", "hold\nboot\nwait 600\n", ALL_OFF, ["ac mode=0"]),
-    ("Pocket 3 restarts into the other app", "tap 240 22\nwait 200\n", [], ["switch app"]),
+    ("Settings goes back to Home", SETTINGS + BACK + "tap 388 370\nwait 400\n", ALL_OFF[2:], ["ac mode=0"]),
+    ("BOOT turns everything off from Settings", SETTINGS + "boot\nwait 600\n", ALL_OFF, ["ac mode=0"]),
+    ("holding BOOT lists the apps, and a tap switches", "hold\n" + POCKET3, [], ["switch app 1"]),
+    ("the app that is open goes back to its page", AIRCON + "hold\n" + HOME_APP + "tap 420 174\nwait 1300\n", [f'climate/set_temperature {{{AC},"temperature":25}}'], ["temp=25"]),
+    ("a swipe closes the list", AIRCON + "hold\npress 60 160\nmove 160 160\nmove 230 160\nmove 300 160\nrelease\nwait 300\ntap 420 174\nwait 1300\n", [f'climate/set_temperature {{{AC},"temperature":25}}'], ["temp=25"]),
+    ("an app that is not installed leaves the list open", "hold\n" + POCKET3 + POCKET3, [], ["switch app 1\nswitch app 1"]),
+    ("BOOT turns everything off from the list", "hold\nboot\ntap 388 370\nwait 400\n", ALL_OFF + [f'climate/set_temperature {{{AC},"temperature":24,"hvac_mode":"cool"}}'], ["light0 on=0", "ac mode=2"]),
+    ("the list opens during Wi-Fi setup", "wifi\nhold\n" + POCKET3, [], ["switch app 1"]),
+    ("BOOT does nothing from the list during Wi-Fi setup", "wifi\nhold\nboot\n" + POCKET3, [], ["switch app 1", "light0 on=1"]),
+    ("the list goes back to the networks", "wifi\nhold\n" + HOME_APP + "tap 240 140\ntap 440 440\n", [], ["join Example with"]),
+    ("the list goes back to the password", "wifi\nwait 50\ntap 240 140\nhold\n" + HOME_APP + "tap 440 440\n", [], ["join Example with"]),
+    ("the list stays when the Wi-Fi joins", "wifi\nhold\nhome\n" + POCKET3, [], ["switch app 1"]),
+    ("and then goes back to Home", "wifi\nhold\nhome\n" + HOME_APP + "tap 388 370\nwait 400\n", ALL_OFF[2:], ["ac mode=0"]),
     ("a change elsewhere shows", "set M off|0|-|0|0|0\nwait 10500\n", [], ["light0 on=0"]),
 ]
 DRAG = LIGHTS + "tap 350 425\npress 20 170\n" + "".join(f"move {x} 170\n" for x in range(24, 460, 6)) + "release\nwait 700\n"

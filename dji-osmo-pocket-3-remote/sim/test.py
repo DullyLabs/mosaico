@@ -7,6 +7,7 @@ from pathlib import Path
 HERE = Path(__file__).parent
 SHOTS = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else None
 READY = "ble 7 0\nudp 4\nwait 250\n"
+HOME_APP, POCKET3 = "tap 240 155\nwait 150\n", "tap 240 270\nwait 150\n"
 MENU = READY + "tap 66 364\nwait 150\n"
 
 # name, script, and exactly what was asked (steering has its own checks)
@@ -38,8 +39,18 @@ TESTS = [
     ("turn", MENU + "tap 240 358\n", ["turn 180"]),
     ("disconnected", MENU + "tap 120 434\nwait 3000\n", ["disconnect"]),
     ("connects again when told", MENU + "tap 120 434\nwait 300\ntap 120 430\nwait 300\n", ["disconnect", "scan"]),
-    ("home remote", MENU + "tap 360 434\nwait 900\n", ["disconnect", "switch app"]),
-    ("home remote from the start", "ble 1 0\nwait 200\ntap 360 430\nwait 900\n", ["disconnect", "switch app"]),
+    ("apps", READY + "hold\n", []),
+    ("apps-switching", MENU + "hold\n" + HOME_APP, ["disconnect"]),
+    ("apps-not-installed", MENU + "hold\n" + HOME_APP + "wait 600\n", ["disconnect", "switch app 0", "scan"]),
+    ("apps before connecting", "ble 1 2\nwait 200\nhold\n" + HOME_APP + "wait 600\n", ["disconnect", "switch app 0", "scan"]),
+    ("no way back while switching", MENU + "hold\n" + HOME_APP + POCKET3 + "tap 80 358\nwait 600\n", ["disconnect", "switch app 0", "scan"]),
+    ("apps back to the picture", READY + "hold\n" + POCKET3 + "tap 414 364\n", ["shutter"]),
+    ("apps back to the menu", MENU + "hold\n" + POCKET3 + "tap 80 358\n", ["center"]),
+    ("apps back by swipe", MENU + "hold\npress 60 420\nmove 160 420\nmove 230 420\nmove 300 420\nrelease\nwait 200\ntap 80 358\n", ["center"]),
+    ("the list stays when the camera connects", "ble 1 0\nwait 200\nhold\n" + READY + HOME_APP + "wait 600\n", ["disconnect", "switch app 0", "scan"]),
+    ("and goes back to the picture", "ble 1 0\nwait 200\nhold\n" + READY + POCKET3 + "tap 414 364\n", ["shutter"]),
+    ("the list stays when the camera drops", MENU + "hold\nudp 0\nble 1 2\nwait 250\n" + HOME_APP + "wait 600\n", ["disconnect", "switch app 0", "scan"]),
+    ("and goes back to connecting", MENU + "hold\nudp 0\nble 1 2\nwait 250\n" + POCKET3 + "tap 240 205\n", ["select 1"]),
     ("swipe back is no tap", MENU + "press 60 358\nmove 100 358\nmove 160 358\nmove 230 358\nmove 300 358\nrelease\nwait 200\ntap 414 364\n", ["shutter"]),
     ("a lost link connects again by itself", READY + "udp 5\nwait 2600\n", ["disconnect", "scan"]),
     ("gives-up", "ble 9 0\nwait 8500\n", ["scan"] * 3),
@@ -72,6 +83,10 @@ def steering():
     if lost[-1][2] != "off": problems.append(f"link lost while steering: {lost}")
     tilt = steers(READY + "tap 66 364\nwait 150\ntap 400 358\nwait 200\npress 240 362\nmove 300 362\nrelease\n")
     if any(line[2] == "on" for line in tilt): problems.append(f"steers in tilt mode: {tilt}")
+    held = steers(READY + "press 240 362\nmove 300 300\nhold\nmove 300 280\nwait 100\nrelease\n")
+    if held[-1] != ("0.00", "0.00", "off") or [line[2] for line in held].count("off") != 1: problems.append(f"apps while steering: {held}")
+    under = [line for line in run(READY + "press 240 362\nmove 300 280\nhold\nwait 100\nrelease\nwait 100\n" + HOME_APP + "wait 600\n") if "steer" not in line]
+    if under != ["disconnect", "switch app 0", "scan"]: problems.append(f"the steering finger closed the list: {under}")
     return problems
 
 
@@ -81,5 +96,5 @@ with ThreadPoolExecutor(6) as pool:
     problems = [p for p in pool.map(check, TESTS) if p] + stick.result()
 protocol = subprocess.run([HERE / "build/protocol"], capture_output=True, text=True)
 print(protocol.stdout, end="")
-print(*problems, f"{len(TESTS) + 4} screen checks, {len(problems)} failed", sep="\n")
+print(*problems, f"{len(TESTS) + 6} screen checks, {len(problems)} failed", sep="\n")
 sys.exit(bool(problems) or protocol.returncode)

@@ -27,7 +27,6 @@ enum {
     TYPING_MS = 120000,                 // before the screen goes off during Wi-Fi setup
     FINISH_MS = 2500,                   // for changes still on their way
     HELD_MS = 30000,                    // a finger this long down is a lost release
-    HOLD_MS = 500,                      // BOOT down this long opens the settings
     NAP_S = 60,                         // in light sleep, where the button wakes it at once
 };
 
@@ -74,7 +73,7 @@ static bool watch_pins(void) {
     return up && boot_up;
 }
 
-// Decision: a press of BOOT turns everything off and holding it opens the settings.
+// Decision: a press of BOOT turns everything off and holding it lists the apps.
 static void read_boot(void) {
     static uint32_t since, up_at, ended;    // `up_at` is 0 while it is down
     // Its contacts bounce, so what follows a press or a release too soon is still the same one.
@@ -95,7 +94,7 @@ static void read_boot(void) {
     boot_waits = false;
     ended = at;
     lv_indev_wait_release(touch);           // a finger on the glass must not press what the new screen puts under it
-    if ((down ? at : up_at) - since >= HOLD_MS) ui_show_settings(); else ui_all_off();
+    if ((down ? at : up_at) - since >= HOLD_MS) ui_show_apps(); else ui_all_off();
 }
 
 static int brightness = -1;             // as the screen has it, -1 when it has forgotten
@@ -110,9 +109,9 @@ void platform_tick(void) { if (ui_settings.buzz) board_tick(); }
 static void finish_changes(void) {
     for (int waited = 0; !home_is_idle() && waited < FINISH_MS; waited += 50) vTaskDelay(pdMS_TO_TICKS(50));
 }
-void platform_switch_app(void) {
+void platform_switch_app(int app) {
     finish_changes();
-    board_switch_app();
+    board_switch_app(app);
 }
 
 static void show_battery(void) {

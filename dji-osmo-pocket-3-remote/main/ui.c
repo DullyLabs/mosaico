@@ -1,5 +1,5 @@
 #include "ui.h"
-#include "../../common/parts.h"
+#include "../../common/apps.h"
 #include "../../common/platform.h"
 #include "../../common/fonts/icons.h"
 #include "oft_ble.h"
@@ -19,10 +19,10 @@ enum { PICTURE_X = (SIZE - OFT_VIDEO_WIDTH) / 2, PICTURE_Y = 44, STICK = 216, KN
 #define ON HEX(0x1D5F8A)
 #define RECORD HEX(0xE5342B)
 
-typedef enum { CONNECT, LIVE, MENU, SIZES, RATES } page_t;
+typedef enum { CONNECT, LIVE, MENU, SIZES, RATES, APPS } page_t;
 
 static struct {
-    page_t page;
+    page_t page, under_apps;
     lv_obj_t *screen, *title, *detail, *retry;
     lv_obj_t *battery, *camera, *recording, *picture, *empty, *note, *note_text, *stick, *knob, *hint, *shutter;
     lv_obj_t *cards[9], *texts[9], *fill;
@@ -30,8 +30,8 @@ static struct {
     int percent, zoom;
     bool charging, zooming, active;
     // Connecting again by itself, unless told to disconnect.
-    bool stay, leaving, missing;
-    int tries;
+    bool stay, leaving;
+    int tries, next_app;
     uint32_t tried_at, left_at, said_at;
     char said[64];
     oft_input_t input;
@@ -101,7 +101,7 @@ static void build_live(void) {
     ui.recording = text(ui.screen, &text24, RECORD, "REC");
     lv_obj_align(ui.recording, LV_ALIGN_TOP_MID, 0, 8);
     ui.empty = box(ui.screen, PICTURE_X, PICTURE_Y, OFT_VIDEO_WIDTH, OFT_VIDEO_HEIGHT, 0, CARD);
-    lv_obj_center(text(ui.empty, &text24, DIM, "Waiting for the picture"));
+    lv_obj_center(text(ui.empty, &text24, DIM, ""));
     ui.picture = lv_image_create(ui.screen);
     lv_obj_set_pos(ui.picture, PICTURE_X, PICTURE_Y);
     if (shown) lv_image_set_src(ui.picture, &image);
@@ -176,6 +176,7 @@ static void refresh_live(void) {
     }
     show_if(ui.picture, shown);
     show_if(ui.empty, !shown);
+    set_text(lv_obj_get_child(ui.empty, 0), video.decode_errors ? "Could not show the picture" : udp.keyframe_failures ? "Pocket 3 sent no picture" : "Waiting for the picture");
     const char *note = live_note(&video);
     set_text(ui.note_text, note);
     show_if(ui.note, *note);
@@ -191,7 +192,7 @@ static void refresh_live(void) {
 
 // MARK: - Menu
 
-static void back(lv_event_t *e) { show(ui.page == MENU ? LIVE : MENU); }
+static void back(lv_event_t *e) { if (!ui.leaving) show(ui.page == APPS ? ui.under_apps : ui.page == MENU ? LIVE : MENU); }
 static void on_swipe(lv_event_t *e) {
     if (lv_indev_get_gesture_dir(lv_indev_active()) != LV_DIR_RIGHT || ui.page < MENU) return;
     lv_indev_wait_release(lv_indev_active());
@@ -218,7 +219,6 @@ static void tap_open(lv_event_t *e) { show((page_t)(intptr_t)lv_event_get_user_d
 static void tap_turn(lv_event_t *e) { if (oft_udp_action((intptr_t)lv_event_get_user_data(e))) show(LIVE); }
 static void tap_tilt(lv_event_t *e) { oft_udp_head_mode(!udp.head_mode); show(LIVE); }
 static void tap_disconnect(lv_event_t *e) { ui.stay = true; oft_udp_disconnect(); }
-static void tap_leave(lv_event_t *e) { ui_leave(); }
 
 static void drag_zoom(lv_event_t *e) {
     lv_event_code_t code = lv_event_get_code(e);
@@ -257,8 +257,7 @@ static void build_menu(void) {
     cell(5, EDGE, 324, 149, 68, "Center", tap_turn, false);
     cell(6, 165, 324, 150, 68, "Turn 180°", tap_turn, true);
     cell(7, 323, 324, 149, 68, "", tap_tilt, 0);
-    cell(8, EDGE, 400, 228, 68, "Disconnect", tap_disconnect, 0);
-    lv_obj_center(text(button(ui.screen, 244, 400, 228, 68, 34, CARD, tap_leave, 0), &text24, TEXT, "Home remote"));
+    cell(8, EDGE, 400, WIDE, 68, "Disconnect", tap_disconnect, 0);
 }
 
 static const char *shape_name(int aspect) { return aspect == 1 ? "16:9" : "Square"; }
@@ -363,9 +362,8 @@ static void build_connect(void) {
         cell(i, EDGE, 104 + i * 70, WIDE, 64, "", tap_camera, i);
         show_if(ui.cards[i], false);
     }
-    ui.retry = button(ui.screen, EDGE, 392, 228, 76, 38, ON, tap_retry, 0);
+    ui.retry = button(ui.screen, EDGE, 392, WIDE, 76, 38, ON, tap_retry, 0);
     lv_obj_center(text(ui.retry, &text24, TEXT, "Connect"));
-    lv_obj_center(text(button(ui.screen, 244, 392, 228, 76, 38, CARD, tap_leave, 0), &text24, TEXT, "Home remote"));
 }
 
 static bool failed(void) {
@@ -380,18 +378,16 @@ static void refresh_connect(void) {
     set_text(ui.battery, words);
     // Decision: said on every connect, not only after a failure: on 5.8 GHz the Mosaico cannot see the camera, and it looked stuck.
     const char *title = "Connecting\u2026", *detail = "If it stays here, set the Pocket 3's Wi-Fi Frequency to 2.4 GHz";
-    if (ui.leaving) { title = "Switching\u2026"; detail = ""; }
-    else if (gave_up && ui.stay) { title = "Disconnected"; detail = ""; }
+    if (gave_up && ui.stay) { title = "Disconnected"; detail = ""; }
     else if (gave_up) { title = "Could not connect"; detail = udp.state == OFT_UDP_FAULT ? udp.detail : wifi.state == OFT_NETWORK_FAULT ? "On the Pocket 3, open Settings, Wireless Connection, Wi-Fi Frequency and choose 2.4 GHz" : ble.detail; }
     else if (choosing) { title = "Choose your Pocket 3"; detail = ""; }
     else if (ble.state == OFT_BLE_SCANNING) { title = "Looking for your Pocket 3"; detail = "Turn it on and keep it near"; }
     else if (ble.state == OFT_BLE_CONFIRM) { title = "Confirm on the Pocket 3"; detail = "Only this first time"; }
-    if (ui.missing) detail = "The home remote is not installed";
     set_text(ui.title, title);
     set_text(ui.detail, detail);
-    show_if(ui.retry, gave_up && !ui.leaving);
+    show_if(ui.retry, gave_up);
     for (int i = 0; i < OFT_BLE_CHOICES; i++) {
-        bool there = choosing && !ui.leaving && i < (int)ble.choice_count;
+        bool there = choosing && i < (int)ble.choice_count;
         show_if(ui.cards[i], there);
         if (!there) continue;
         // The end of its address tells two of them apart.
@@ -405,10 +401,9 @@ static void keep_connected(void) {
     if (ui.leaving) {
         bool off = ble.state == OFT_BLE_OFF || ble.state == OFT_BLE_IDLE || ble.state == OFT_BLE_FAULT;
         if (lv_tick_elaps(ui.left_at) < 1500 && (!off || lv_tick_elaps(ui.left_at) < 400)) return;
-        platform_switch_app();
-        // Still here, so there is nothing to switch to.
+        platform_switch_app(ui.next_app);
         ui.leaving = false;
-        ui.missing = ui.stay = true;
+        apps_say("Not installed");
     }
     if (udp.state == OFT_UDP_READY) { ui.tries = 0; return; }
     if (!failed() || ui.stay || ui.tries >= TRIES || lv_tick_elaps(ui.tried_at) < RETRY_MS) return;
@@ -417,9 +412,29 @@ static void keep_connected(void) {
     else { ui.tries++; oft_ble_rescan(); }
 }
 
+// MARK: - Apps
+
+static void pick_app(int app) {
+    if (ui.leaving) return;
+    ui.next_app = app;
+    ui.leaving = true;
+    ui.left_at = lv_tick_get();
+    oft_udp_disconnect();
+}
+static void build_apps(void) { apps_build(ui.screen, 1, back, pick_app); }
+
+void ui_show_apps(void) {
+    if (ui.page == APPS) return;
+    platform_tick();
+    lv_display_trigger_activity(NULL);
+    lv_indev_wait_release(lv_indev_get_next(NULL));
+    ui.under_apps = ui.page;
+    show(APPS);
+}
+
 // MARK: - Pages
 
-static void (*const builders[])(void) = {build_connect, build_live, build_menu, build_choices, build_choices};
+static void (*const builders[])(void) = {build_connect, build_live, build_menu, build_choices, build_choices, build_apps};
 static void (*const refreshers[])(void) = {refresh_connect, refresh_live, refresh_menu};
 
 static void refresh_page(void) { if (ui.page < SIZES) refreshers[ui.page](); }
@@ -447,10 +462,11 @@ static void refresh(lv_timer_t *timer) {
     oft_network_snapshot(&wifi);
     oft_udp_settings_snapshot(&set);
     keep_connected();
-    bool ready = udp.state == OFT_UDP_READY && !ui.leaving;
-    if (ready != (ui.page != CONNECT)) {
+    bool ready = udp.state == OFT_UDP_READY, listing = ui.page == APPS;
+    if (ready != ((listing ? ui.under_apps : ui.page) != CONNECT)) {
         lv_display_trigger_activity(NULL);
-        show(ready ? LIVE : CONNECT);
+        page_t page = ready ? LIVE : CONNECT;
+        if (listing) ui.under_apps = page; else show(page);
     }
     oft_video_visible(ui.page == LIVE);
     refresh_page();
@@ -459,13 +475,6 @@ static void refresh(lv_timer_t *timer) {
 void ui_init(void) {
     show(CONNECT);
     lv_timer_create(refresh, 100, NULL);
-}
-void ui_leave(void) {
-    ui.leaving = true;
-    ui.missing = false;
-    ui.left_at = lv_tick_get();
-    let_go();
-    oft_udp_disconnect();
 }
 bool ui_is_connected(void) { return udp.state == OFT_UDP_READY; }
 

@@ -14,6 +14,8 @@ static void test_image_backoff_is_bounded(void)
     TEST_ASSERT_EQUAL_UINT(4000,oft_video_backoff_ms(0));TEST_ASSERT_EQUAL_UINT(8000,oft_video_backoff_ms(1));
     TEST_ASSERT_EQUAL_UINT(16000,oft_video_backoff_ms(2));TEST_ASSERT_EQUAL_UINT(30000,oft_video_backoff_ms(3));
     TEST_ASSERT_EQUAL_UINT(30000,oft_video_backoff_ms(UINT32_MAX));
+    TEST_ASSERT_EQUAL_UINT(800000,oft_video_request_gap_us(0));TEST_ASSERT_EQUAL_UINT(4000000,oft_video_request_gap_us(1));
+    TEST_ASSERT_EQUAL_UINT(8000000,oft_video_request_gap_us(2));TEST_ASSERT_EQUAL_UINT(30000000,oft_video_request_gap_us(UINT32_MAX));
 }
 
 static void test_burst_requires_contiguous_prefix(void)
@@ -49,5 +51,13 @@ static void test_fresh_picture_budget(void)
     TEST_ASSERT_EQUAL_UINT(3,oft_video_predicted_prefix(3,600,160,20,1600));
 }
 
+static void test_picture_keeps_its_shape(void)
+{
+    unsigned w,h;
+    oft_video_fit(1280,720,352,198,&w,&h);TEST_ASSERT_EQUAL_UINT(352,w);TEST_ASSERT_EQUAL_UINT(198,h);
+    oft_video_fit(720,1280,352,198,&w,&h);TEST_ASSERT_EQUAL_UINT(111,w);TEST_ASSERT_EQUAL_UINT(198,h);
+    oft_video_fit(1280,544,352,198,&w,&h);TEST_ASSERT_EQUAL_UINT(352,w);TEST_ASSERT_EQUAL_UINT(149,h);
+}
+
 void oft_video_policy_selftests(void)
-{RUN_TEST(test_video_latency_budget);RUN_TEST(test_image_backoff_is_bounded);RUN_TEST(test_burst_requires_contiguous_prefix);RUN_TEST(test_fresh_picture_budget);}
+{RUN_TEST(test_video_latency_budget);RUN_TEST(test_image_backoff_is_bounded);RUN_TEST(test_burst_requires_contiguous_prefix);RUN_TEST(test_fresh_picture_budget);RUN_TEST(test_picture_keeps_its_shape);}

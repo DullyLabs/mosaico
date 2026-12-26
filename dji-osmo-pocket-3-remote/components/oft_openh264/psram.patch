@@ -1,0 +1,38 @@
+diff --git a/codec/decoder/core/inc/wels_const.h b/codec/decoder/core/inc/wels_const.h
+index 3dc949e..d192fba 100644
+--- a/codec/decoder/core/inc/wels_const.h
++++ b/codec/decoder/core/inc/wels_const.h
+@@ -57,7 +57,7 @@
+ #define LAYER_NUM_EXCHANGEABLE          1
+ 
+ #define MAX_NAL_UNIT_NUM_IN_AU          32      // predefined maximal number of NAL Units in an access unit
+-#define MIN_ACCESS_UNIT_CAPACITY        1048576 // Min AU capacity in bytes: (1<<20) = 1024 KB predefined
++#define MIN_ACCESS_UNIT_CAPACITY        262144 // oft_video.cpp sends no more
+ #define MAX_BUFFERED_NUM 3 //mamixum stored number of AU|packet to prevent overwrite
+ #define MAX_ACCESS_UNIT_CAPACITY 7077888 //Maximum AU size in bytes for level 5.2 for single frame
+ #define MAX_MACROBLOCK_CAPACITY 5000 //Maximal legal MB capacity, 15000 bits is enough
+diff --git a/codec/decoder/core/src/decoder.cpp b/codec/decoder/core/src/decoder.cpp
+index e3f14b8..1b97561 100644
+--- a/codec/decoder/core/src/decoder.cpp
++++ b/codec/decoder/core/src/decoder.cpp
+@@ -477,6 +477,7 @@ int32_t WelsRequestMem (PWelsDecoderContext pCtx, const int32_t kiMbWidth, const
+   // get picture queue size currently
+   iPicQueueSize = GetTargetRefListSize (pCtx);  // adaptive size of picture queue, = (pSps->iNumRefFrames x 2)
+   pCtx->iPicQueueNumber = iPicQueueSize;
++  iPicQueueSize = 2; // oft_video.cpp sends an IDR and at most one P after it, whatever the stream declares
+   if (pCtx->pPicBuff != NULL
+       && pCtx->pPicBuff->iCapacity ==
+       iPicQueueSize) // comparing current picture queue size requested and previous allocation picture queue
+diff --git a/codec/decoder/plus/src/welsDecoderExt.cpp b/codec/decoder/plus/src/welsDecoderExt.cpp
+index 08f2a27..5f4b9d2 100644
+--- a/codec/decoder/plus/src/welsDecoderExt.cpp
++++ b/codec/decoder/plus/src/welsDecoderExt.cpp
+@@ -1140,7 +1140,7 @@ DECODING_STATE CWelsDecoder::ReorderPicturesInDisplay(PWelsDecoderContext pDecCo
+   SBufferInfo* pDstInfo) {
+   DECODING_STATE iRet = dsErrorFree;
+   if (pDecContext->pSps != NULL) {
+-    m_bIsBaseline = pDecContext->pSps->uiProfileIdc == 66 || pDecContext->pSps->uiProfileIdc == 83;
++    m_bIsBaseline = true; // no B pictures, so no reordering: flushing it never gives the picture back to the queue
+     if (!m_bIsBaseline) {
+       if (pDstInfo->iBufferStatus == 1) {
+         BufferingReadyPicture(pDecContext, ppDst, pDstInfo);

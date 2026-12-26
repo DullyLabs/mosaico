@@ -5,6 +5,6 @@ Its authors also consulted [OpenPocketCine](https://github.com/erik-sutton95/Ope
 
 | Fetched at build time | License |
 |---|---|
-| [Cisco OpenH264](https://github.com/cisco/openh264) v2.6.0, unmodified | BSD-2-Clause |
+| [Cisco OpenH264](https://github.com/cisco/openh264) v2.6.0, with `components/oft_openh264/psram.patch` | BSD-2-Clause |
 | ESP-IDF and Espressif's CO5300, CST9220, BQ27220 and BMI270 drivers | Apache-2.0; the BMI270's own code is Bosch's, BSD-3-Clause |
 | LVGL | MIT |

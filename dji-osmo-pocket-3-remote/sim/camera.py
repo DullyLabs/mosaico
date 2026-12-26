@@ -1,0 +1,95 @@
+#!/usr/bin/env python3
+"""Runs the built camera remote on Espressif's emulator against fake_pocket.py: checks that the picture reaches the screen, and that the release build would have memory to spare.
+
+./camera.py EMULATOR-FOLDER [PICTURES-FOLDER]   as common/sim/board.py, with BUMBLE_PYTHON a Python that has Google's bumble."""
+import contextlib, os, re, signal, subprocess, sys, time
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path[:0] = [str(HERE), str(HERE.parents[1] / "common/sim")]
+import board, fake_pocket
+
+BLUETOOTH = "9544"
+LEFT, TOP, WIDTH, HEIGHT = 64, 44, 352, 198     # where main/ui.c puts the picture
+SPARE = 3 << 20
+CORNERS = {(1, 1): (255, 0, 0), (7, 1): (0, 255, 0), (1, 7): (0, 0, 255), (7, 7): (255, 255, 255)}
+since = 0
+
+
+def logged(words, seconds=60):
+    """The next match in the log, which later calls start after."""
+    global since
+    end = time.time() + seconds
+    while time.time() < end:
+        found = re.compile(words.encode()).search(board.log.read_bytes(), since)
+        if found:
+            since = found.end()
+            return found
+        if b"Firmware abort" in board.log.read_bytes(): return
+        time.sleep(.1)
+
+def shown(remote, name, wide, rows=(1, 7)):
+    """Whether the clip's corner boxes are where a picture `wide` pixels wide has them, in eighths, with black beside it."""
+    time.sleep(.5)
+    remote.picture(name)
+    def near(x, y, colour):
+        at = ((TOP + y) * board.SIZE + LEFT + x) * 4
+        return all(abs(a - b) < 40 for a, b in zip(remote.frame[at:at + 3], colour))
+    side = (WIDTH - wide) // 2
+    return all(near(side + wide * x // 8, HEIGHT * y // 8, colour) for (x, y), colour in CORNERS.items() if y in rows) and \
+        (not side or near(side // 2, HEIGHT // 2, (0, 0, 0)) and near(WIDTH - side // 2, HEIGHT // 2, (0, 0, 0)))
+
+@contextlib.contextmanager
+def session(*options):
+    """A power-on with a camera to find, up to the tap that connects to it."""
+    clips = [HERE / f"pictures/{name}.h264" for name in ("landscape", "portrait")]
+    pocket = subprocess.Popen([os.environ["BUMBLE_PYTHON"], "-u", HERE / "fake_pocket.py", BLUETOOTH, *clips, *options], stdout=subprocess.PIPE, text=True)
+    try:
+        while "ready" not in pocket.stdout.readline(): assert pocket.poll() is None
+        with board.Board(fake_pocket.OPTIONS + ["--ble-hci", f"tcp:127.0.0.1:{BLUETOOTH}"]) as remote:
+            logged("oft_ble: advertisement")
+            time.sleep(1.5)
+            remote.tap(240, 136)
+            yield remote, pocket
+    finally: pocket.kill()
+
+def again_if_the_emulator_failed(text):
+    """Its own Bluetooth loses count now and then on a busy Mac. Once is let go."""
+    if b"BLE trampoline return" in text and "EMULATOR_FAILED" not in os.environ:
+        print("the emulator's Bluetooth failed: starting over", flush=True)
+        os.execve(sys.executable, [sys.executable, *sys.argv], os.environ | {"EMULATOR_FAILED": "1"})
+
+def psram(text): return sum(int(size) << 10 for size in re.findall(rb"Adding pool of (\d+)K of PSRAM", text))
+
+
+def main():
+    board.build_flash(app=1)
+    with session("--refuse-second") as (remote, pocket):
+        board.check("a landscape picture reaches the screen", logged("picture 1 idr=1 1280x720") and shown(remote, "1-landscape", 352))
+        board.check("a refused request is asked again", bool(logged(r"request refused \(E1\); asking again in 4 s") and logged("idr=1 1280x720")))
+        board.check("the picture after an IDR is decoded too", bool(logged("idr=0 1280x720")))
+        pocket.send_signal(signal.SIGUSR1)
+        board.check("a portrait picture keeps its shape", logged("idr=0 720x1280") and shown(remote, "2-portrait", 111))
+        pocket.send_signal(signal.SIGUSR1)
+        board.check("and back to landscape", logged("idr=0 1280x720") and shown(remote, "3-landscape-again", 352))
+    first = board.log.read_bytes()
+    again_if_the_emulator_failed(first)
+    with session("--one-idr") as (remote, _):
+        board.check("a camera that gives one IDR shows it", logged("picture 1 idr=1") and shown(remote, "4-one-idr", 352))
+        board.check("it says that no other came", bool(logged("No new IDR came")))
+        time.sleep(5)
+        board.check("and keeps the picture and the session", shown(remote, "5-one-idr-later", 352, rows=(1,)))
+    text = board.log.read_bytes()
+    again_if_the_emulator_failed(text)
+    board.check("no session was lost", text.count(b"UDP handshake") == 2 and b"oft_udp: state=5" not in text)
+    board.check("a late answer is not taken for the next", text.count(b"request refused") == 1)
+    board.check("nothing failed to decode or crashed", not re.search(rb"decode error|Guru Meditation|Firmware abort|assert failed|lockup|Illegal instruction|Task watchdog got", text))
+    board.replace_pocket3((board.APPS / "dji-osmo-pocket-3-remote/build/pocket3_rc.bin").read_bytes())
+    with board.Board(): board.check("the release build starts", bool(logged("pocket3: first frame after")))
+    least = min(int(free) for free in re.findall(rb"least_free=(\d+)", text))
+    release = least - psram(first) + psram(board.log.read_bytes()[len(text):])
+    board.check("the release build has memory to spare", release >= SPARE)
+    print(f"least PSRAM free: {release}, and {least} in the emulator build", f"log: {board.log}", sep="\n")
+    sys.exit(bool(board.failed))
+
+if __name__ == "__main__": main()

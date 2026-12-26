@@ -105,8 +105,8 @@ bool oft_udp_shutter(int64_t at)
 bool oft_udp_keyframe(void)
 {
     oft_udp_snapshot_t s;oft_udp_snapshot(&s);int64_t now=esp_timer_get_time();
-    if(s.state!=OFT_UDP_READY||s.action_busy||s.keyframe_pending||s.keyframe_failures||
-       now-s.started_us<5000000||(s.keyframe_sent_us&&now-s.keyframe_sent_us<(int64_t)OFT_VIDEO_MIN_INTERVAL_MS*1000))return false;
+    if(s.state!=OFT_UDP_READY||s.action_busy||s.keyframe_pending||
+       now-s.started_us<5000000||(s.keyframe_sent_us&&now-s.keyframe_sent_us<oft_video_request_gap_us(s.keyframe_failures)))return false;
     bool expected=false;return atomic_compare_exchange_strong(&keyframe_requested,&expected,true);
 }
 void oft_udp_cancel_keyframe(void){atomic_store(&keyframe_requested,false);}
@@ -294,6 +294,11 @@ static void close_session(bool fault,const char *detail)
     portENTER_CRITICAL(&mux);memset(&latest_input,0,sizeof(latest_input));requested_head_hold=false;view.head_held=false;view.live_enabled=false;view.action_busy=false;view.control_state=fault?OFT_CONTROL_FAULT:OFT_CONTROL_DISABLED;portEXIT_CRITICAL(&mux);
     state(fault?OFT_UDP_FAULT:OFT_UDP_OFF,detail);
 }
+static void keyframe_failed(const char *reason)
+{
+    keyframe_pending=false;
+    portENTER_CRITICAL(&mux);view.keyframe_pending=false;view.keyframe_failures++;strlcpy(view.keyframe_reason,reason,sizeof(view.keyframe_reason));portEXIT_CRITICAL(&mux);
+}
 static bool reply(const oft_duml_frame_t *f,uint8_t sender,uint8_t set,uint8_t id,uint16_t seq)
 {return f->sender==sender&&f->receiver==2&&f->cmd_set==set&&f->cmd_id==id&&f->sequence==seq&&(f->flags==0x80||f->flags==0xc0);}
 static void frame_received(const oft_duml_frame_t *f,void *unused)
@@ -342,10 +347,13 @@ static void frame_received(const oft_duml_frame_t *f,void *unused)
         }
     }
     if(keyframe_pending&&reply(f,0x41,9,0xa8,keyframe_sequence)){
-       keyframe_pending=false;
-        portENTER_CRITICAL(&mux);view.keyframe_pending=false;
-        if(f->payload_size==1&&!f->payload[0])view.keyframe_replies++;else view.keyframe_failures++;
-        portEXIT_CRITICAL(&mux);
+        if(f->payload_size==1&&!f->payload[0]){
+            keyframe_pending=false;
+            portENTER_CRITICAL(&mux);view.keyframe_pending=false;view.keyframe_replies=view.keyframe_requests;view.keyframe_failures=0;portEXIT_CRITICAL(&mux);
+        }else{
+            char reason[24];snprintf(reason,sizeof(reason),"refused (%02X)",f->payload_size?f->payload[0]:0);
+            keyframe_failed(reason);
+        }
     }
     if(view.state==OFT_UDP_ENABLE&&reply(f,0x41,9,0xa8,enable_sequence)){
         if(f->payload_size!=1||f->payload[0]){close_session(true,"Normal-view enable rejected");return;}
@@ -463,16 +471,14 @@ static void timers(int64_t now)
     if(view.last_packet_us&&now-view.last_packet_us>3000000){close_session(true,"UDP receive timeout");return;}
     if(action_pending&&now>=action_deadline){close_session(true,"Gimbal action ACK timeout");return;}
     if(keyframe_pending&&now>=keyframe_deadline){
-        keyframe_pending=false;
-        portENTER_CRITICAL(&mux);view.keyframe_pending=false;view.keyframe_failures++;portEXIT_CRITICAL(&mux);
-        ESP_LOGW(TAG,"Keyframe ACK timeout; video retries disabled, controls retained");
+        keyframe_failed("not answered");
     }
     if(atomic_exchange(&keyframe_requested,false)&&view.state==OFT_UDP_READY&&!action_pending&&!keyframe_pending&&
-       !view.keyframe_failures&&now-view.started_us>=5000000&&(!view.keyframe_sent_us||now-view.keyframe_sent_us>=(int64_t)OFT_VIDEO_MIN_INTERVAL_MS*1000)){
+       now-view.started_us>=5000000&&(!view.keyframe_sent_us||now-view.keyframe_sent_us>=oft_video_request_gap_us(view.keyframe_failures))){
         bool sent=profile(OFT_P3_ENABLE,0,0,&keyframe_sequence);
         portENTER_CRITICAL(&mux);view.keyframe_requests++;view.keyframe_sent_us=now;view.keyframe_pending=sent;
-        if(!sent)view.keyframe_failures++;
         portEXIT_CRITICAL(&mux);keyframe_pending=sent;keyframe_deadline=now+3000000;
+        if(!sent)keyframe_failed("not sent");
     }
     if(arm_pending){
         if(arm_zero_count<3&&now>=arm_due){

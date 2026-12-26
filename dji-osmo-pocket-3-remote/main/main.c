@@ -24,21 +24,28 @@ enum {
     BATTERY_MS = 10000,
 };
 
+static volatile bool boot_held;
+
 static uint32_t ticks(void) { return esp_timer_get_time() / 1000; }
 
 // Apart from the screens, as a redraw can outlast a quick press.
-static void watch_button(void *unused) {
-    oft_button_filter_t filter = {.blocked = true};     // held since the start, it takes no picture
+static void watch_buttons(void *unused) {
+    // Held since the start, neither counts.
+    oft_button_filter_t filter = {.blocked = true};
+    bool counted = true;
+    int64_t boot_up = 0;
     for (;; vTaskDelay(pdMS_TO_TICKS(10))) {
         int64_t now = esp_timer_get_time();
         if (oft_button_step(&filter, !gpio_get_level(PIN_BUTTON), now)) oft_udp_shutter(now);
+        if (gpio_get_level(PIN_BOOT)) { boot_up = now; counted = false; }
+        else if (!counted && now - boot_up >= HOLD_MS * 1000) counted = boot_held = true;
     }
 }
 
 void platform_tick(void) { board_tick(); }
-void platform_switch_app(void) {
+void platform_switch_app(int app) {
     oft_motion_stop();
-    board_switch_app();
+    board_switch_app(app);
 }
 
 static void show_battery(void) {
@@ -53,7 +60,7 @@ void app_main(void) {
     lv_tick_set_cb(ticks);
     board_init();
     rtc_gpio_deinit(PIN_BUTTON);
-    gpio_config(&(gpio_config_t){.pin_bit_mask = BIT64(PIN_BUTTON), .mode = GPIO_MODE_INPUT, .pull_up_en = true});
+    gpio_config(&(gpio_config_t){.pin_bit_mask = BIT64(PIN_BUTTON) | BIT64(PIN_BOOT), .mode = GPIO_MODE_INPUT, .pull_up_en = true});
     ui_init();
     board_screen_on();
     board_brightness(BRIGHT);
@@ -67,11 +74,12 @@ void app_main(void) {
     if (!error) oft_video_start();
     oft_motion_start();
     if (error) ESP_LOGE("pocket3", "start: 0x%x", error);
-    xTaskCreatePinnedToCore(watch_button, "button", 3072, NULL, 5, NULL, 0);
+    xTaskCreatePinnedToCore(watch_buttons, "buttons", 3072, NULL, 5, NULL, 0);
 
     vTaskPrioritySet(NULL, 3);          // above decoding: a late screen lets go of the gimbal
     bool dimmed = false;
     for (uint32_t battery_at = ticks();;) {
+        if (boot_held) { boot_held = false; ui_show_apps(); }
         uint32_t next = lv_timer_handler(), idle = lv_display_get_inactive_time(NULL);
         if ((idle < DIM_MS) == dimmed) { dimmed = idle >= DIM_MS; board_brightness(dimmed ? DIM : BRIGHT); }
         if (idle >= OFF_MS && !ui_is_connected()) { board_screen_off(); oft_motion_stop(); board_deep_sleep(); }

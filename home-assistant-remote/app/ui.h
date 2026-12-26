@@ -1,4 +1,4 @@
-// The screens: Home, Lights, one light, Aircon, Mode & Fan, Off Timer, Settings and Wi-Fi.
+// The screens: Home, Lights, one light, Aircon, Mode & Fan, Off Timer, Settings, Wi-Fi and the apps.
 #pragma once
 #include "home.h"
 
@@ -6,10 +6,10 @@
 void ui_init(void);
 // Shows the home as it is now. Call on LVGL's thread after `changed`.
 void ui_refresh(void);
-void ui_go_home(void);
+void ui_go_home(void);                  // under the list of apps while that is open
 // Turns off the lights and the aircon, and shows it on Home. Does nothing during Wi-Fi setup.
 void ui_all_off(void);
-void ui_show_settings(void);            // nor does this
+void ui_show_apps(void);
 
 typedef struct { int32_t period; uint8_t brightness, off_seconds, buzz; } settings_t;   // brightness in percent, 0 for the usual one
 extern settings_t ui_settings;
