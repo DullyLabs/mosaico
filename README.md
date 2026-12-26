@@ -19,7 +19,7 @@ The screenshots come from the simulators, with a made-up home and camera.
 
 ## Get it running
 
-You need ESP-IDF 6.1.1 and `uv` (used by `flash.sh`).
+You need ESP-IDF 6.1.1 and `uv` (used by `flash.py`).
 
 1. Set up your home config in `home-assistant-remote/home_config.h`. See [Configure your home](home-assistant-remote/README.md#configure-your-home).
 2. Build both apps with ESP-IDF 6.1.1:
@@ -33,10 +33,10 @@ You need ESP-IDF 6.1.1 and `uv` (used by `flash.sh`).
 4. From the repo root, flash both apps. On the first install, set `HOME_ASSISTANT_TOKEN` to a Home Assistant long-lived access token:
 
    ```sh
-   HOME_ASSISTANT_TOKEN=your-token ./flash.sh first
+   HOME_ASSISTANT_TOKEN=your-token ./flash.py first
    ```
 
-   `./flash.sh first` writes both apps and the token, and clears any saved Wi-Fi network. For later updates, run `./flash.sh` to keep the saved token and Wi-Fi. A fresh flash starts the Home Assistant remote first.
+   `./flash.py first` writes both apps and the token, and clears any saved Wi-Fi network. For later updates, run `./flash.py` to keep the saved token and Wi-Fi. It stops within seconds and says why if the Mosaico is not on USB in install mode. A fresh flash starts the Home Assistant remote first.
 
 5. Unplug the Mosaico, press POWER to turn it on, pick your 2.4 GHz Wi-Fi network and type its password.
 
@@ -93,7 +93,7 @@ For the camera emulator test against a pretend Pocket 3, see the [Pocket 3 remot
 | [`home-assistant-remote/`](home-assistant-remote/README.md) | Home Assistant remote app and simulator. |
 | [`dji-osmo-pocket-3-remote/`](dji-osmo-pocket-3-remote/README.md) | DJI Osmo Pocket 3 remote app, protocol tests and emulator camera check. |
 | [`common/`](common) | Shared board code (screen, touch, battery gauge and app switch in `board.c`), app list (`apps.c`), drawing parts, fonts, LVGL settings, flash layout (`partitions.csv`) and emulator runner (`sim/board.py`). |
-| [`flash.sh`](flash.sh) | Flashes both built apps and the Home Assistant token over USB-C. |
+| [`flash.py`](flash.py) | Flashes both built apps and the Home Assistant token over USB-C. |
 
 ## License
 
