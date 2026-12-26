@@ -11,7 +11,8 @@
 static void before_frame(void);
 
 enum { SIZE = 480, CORNER = 56 };
-static uint16_t frame[SIZE * SIZE], draw[SIZE * SIZE];
+static uint16_t frame[SIZE * SIZE];
+static _Alignas(4) uint16_t draw[SIZE * SIZE];
 static long drawn;
 static lv_point_t finger;
 static bool down;

@@ -159,7 +159,7 @@ static int post(int lane, int answer_ms, const char *path, const char *body, cha
 }
 
 static void read_home(void) {
-    static char answer[512];
+    char answer[384];
     unsigned changes = s.changes;
     int status = post(REST, ANSWER_MS, "/api/template", query, answer, sizeof answer);
     home_t home = {0};

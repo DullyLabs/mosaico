@@ -23,5 +23,21 @@ set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/vendor/codec/common/src
     PROPERTIES COMPILE_OPTIONS "-include;${CMAKE_CURRENT_SOURCE_DIR}/compat/psram_alloc.h")
 # Upstream C/C++ fallback only; no x86/ARM assembly or encoder.
 target_compile_definitions(${COMPONENT_LIB} PRIVATE NDEBUG GENERATED_VERSION_HEADER)
-target_compile_options(${COMPONENT_LIB} PRIVATE -O3 -fno-strict-aliasing -std=gnu++11 -Wno-error
+target_compile_options(${COMPONENT_LIB} PRIVATE -Os -fno-strict-aliasing -std=gnu++11 -Wno-error
     -include "${CMAKE_CURRENT_SOURCE_DIR}/compat/oft_posix.h")
+# Keep -O3 only on hot pixel/entropy decoding loops so code stays compact and fits I-cache.
+foreach(hot
+    "vendor/codec/common/src/deblocking_common.cpp"
+    "vendor/codec/common/src/intra_pred_common.cpp"
+    "vendor/codec/common/src/mc.cpp"
+    "vendor/codec/decoder/core/src/bit_stream.cpp"
+    "vendor/codec/decoder/core/src/cabac_decoder.cpp"
+    "vendor/codec/decoder/core/src/deblocking.cpp"
+    "vendor/codec/decoder/core/src/decode_mb_aux.cpp"
+    "vendor/codec/decoder/core/src/decode_slice.cpp"
+    "vendor/codec/decoder/core/src/get_intra_predictor.cpp"
+    "vendor/codec/decoder/core/src/parse_mb_syn_cabac.cpp"
+    "vendor/codec/decoder/core/src/parse_mb_syn_cavlc.cpp"
+    "vendor/codec/decoder/core/src/rec_mb.cpp")
+    set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/${hot}" PROPERTIES COMPILE_OPTIONS "-O3")
+endforeach()

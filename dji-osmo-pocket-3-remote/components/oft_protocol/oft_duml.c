@@ -3,29 +3,23 @@
 #include "oft_duml.h"
 #include <string.h>
 
-static uint16_t reflect(uint16_t value,unsigned width)
-{
-    uint16_t result=0;
-    for(unsigned i=0;i<width;i++){result=(result<<1)|(value&1);value>>=1;}
-    return result;
-}
 uint8_t oft_crc8(const uint8_t *data,size_t size)
 {
-    uint8_t v=0xee;
+    uint8_t v=0x77;
     for(size_t i=0;i<size;i++){
-        v^=(uint8_t)reflect(data[i],8);
-        for(unsigned b=0;b<8;b++)v=(uint8_t)((v<<1)^((v&0x80)?0x31:0));
+        v^=data[i];
+        for(unsigned b=0;b<8;b++)v=(uint8_t)((v>>1)^((v&1)?0x8c:0));
     }
-    return (uint8_t)reflect(v,8);
+    return v;
 }
 uint16_t oft_crc16(const uint8_t *data,size_t size)
 {
-    uint16_t v=0x496c;
+    uint16_t v=0x3692;
     for(size_t i=0;i<size;i++){
-        v^=reflect(data[i],8)<<8;
-        for(unsigned b=0;b<8;b++)v=(uint16_t)((v<<1)^((v&0x8000)?0x1021:0));
+        v^=data[i];
+        for(unsigned b=0;b<8;b++)v=(uint16_t)((v>>1)^((v&1)?0x8408:0));
     }
-    return reflect(v,16);
+    return v;
 }
 static uint16_t u16(const uint8_t *p){return (uint16_t)p[0]|((uint16_t)p[1]<<8);}
 static void put16(uint8_t *p,uint16_t value){p[0]=value;p[1]=value>>8;}

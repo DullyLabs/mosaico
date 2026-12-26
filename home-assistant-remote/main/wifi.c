@@ -17,6 +17,7 @@ static volatile bool ready, running, choosing, joining;
 static volatile bool scanned, failed, joined;
 
 // The joined network's name and password. The Wi-Fi driver would store them before knowing that they work.
+#if !CONFIG_FAKE_HOME
 static bool load_network(wifi_config_t *config) {
     nvs_handle_t nvs;
     bool ok = false;
@@ -26,6 +27,7 @@ static bool load_network(wifi_config_t *config) {
     }
     return ok;
 }
+#endif
 static void save_network(void) {
     nvs_handle_t nvs;
     if (nvs_open("ha", NVS_READWRITE, &nvs)) return;
@@ -63,6 +65,15 @@ static void on_event(void *unused, esp_event_base_t base, int32_t id, void *data
         if (known.channel) { known.channel = 0; use_network(); }
         esp_wifi_connect();
     } else if (base == WIFI_EVENT && id == WIFI_EVENT_SCAN_DONE) { scanned = choosing; wake_ui(); }
+}
+
+bool wifi_has_saved(void) {
+#if CONFIG_FAKE_HOME
+    return true;
+#else
+    wifi_config_t tmp;
+    return load_network(&tmp);
+#endif
 }
 
 bool wifi_start(void) {

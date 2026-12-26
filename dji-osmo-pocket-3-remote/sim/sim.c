@@ -47,10 +47,18 @@ bool oft_udp_setting(oft_setting_action_t action, unsigned a, unsigned b) {
 }
 void oft_video_visible(bool visible) {}
 void oft_video_snapshot(oft_video_snapshot_t *out) { *out = (oft_video_snapshot_t){.ready = pictures, .last_frame_us = pictured}; }
-uint32_t oft_video_copy(uint16_t *to, size_t size, uint32_t after) {
+void oft_video_lock(void) {}
+void oft_video_unlock(void) {}
+uint32_t oft_video_latest(uint32_t after, const uint16_t **out) {
+    static uint16_t buf[OFT_VIDEO_WIDTH * OFT_VIDEO_HEIGHT];
+    static bool filled;
     if (pictures == after) return 0;
-    for (int y = 0; y < OFT_VIDEO_HEIGHT; y++) for (int x = 0; x < OFT_VIDEO_WIDTH; x++)
-        to[y * OFT_VIDEO_WIDTH + x] = y < 110 ? (8 + y / 10) << 11 | (30 + y / 5) << 5 | 26 : (6 + (x + y) / 40) << 11 | 22 << 5 | 6;
+    if (!filled) {
+        filled = true;
+        for (int y = 0; y < OFT_VIDEO_HEIGHT; y++) for (int x = 0; x < OFT_VIDEO_WIDTH; x++)
+            buf[y * OFT_VIDEO_WIDTH + x] = y < 110 ? (8 + y / 10) << 11 | (30 + y / 5) << 5 | 26 : (6 + (x + y) / 40) << 11 | 22 << 5 | 6;
+    }
+    *out = buf;
     return pictures;
 }
 

@@ -1,6 +1,8 @@
 #include "oft_ble.h"
+#include "../../common/device.h"
 #include "oft_pocket3.h"
 #include "oft_network.h"
+#include "oft_udp.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "freertos/queue.h"
@@ -16,7 +18,7 @@
 
 /* Callbacks only enqueue bounded work; BLE task owns discovery, auth,
    credentials and every FFF5 write. UI reads copied snapshots, never secrets. */
-enum {EV_SYNC,EV_ADV,EV_CONNECTED,EV_MTU,EV_SERVICE,EV_CHAR,EV_DSC,EV_SUBSCRIBED,EV_NOTIFY,EV_RESET};
+enum {EV_WAKE,EV_SYNC,EV_ADV,EV_CONNECTED,EV_MTU,EV_SERVICE,EV_CHAR,EV_DSC,EV_SUBSCRIBED,EV_NOTIFY,EV_RESET};
 typedef struct {
     uint8_t kind;int status;
     uint16_t connection,a,b,c,size;
@@ -41,10 +43,12 @@ static uint8_t remembered[7];static bool have_remembered,auto_select=true;
 static const char *TAG="oft_ble";
 
 void oft_ble_snapshot(oft_ble_snapshot_t *out){portENTER_CRITICAL(&mux);*out=view;portEXIT_CRITICAL(&mux);}
+static void wake_ble(void){if(events){event_t w={.kind=EV_WAKE};xQueueSend(events,&w,0);}}
 static void state(oft_ble_state_t s,const char *detail)
 {
     portENTER_CRITICAL(&mux);view.state=s;strlcpy(view.detail,detail,sizeof(view.detail));portEXIT_CRITICAL(&mux);
     ESP_LOGI(TAG,"state=%u %s",s,detail);
+    oft_udp_wake();wake_ui();
 }
 static void erase_secrets(void)
 {
@@ -61,10 +65,9 @@ static void stop_link(bool fault,const char *detail)
     if(connection!=BLE_HS_CONN_HANDLE_NONE)ble_gap_terminate(connection,BLE_ERR_REM_USER_CONN_TERM);
     else if(ble_gap_conn_active())ble_gap_conn_cancel();
     if(ble_gap_disc_active())ble_gap_disc_cancel();
-    if(fault){portENTER_CRITICAL(&mux);view.errors++;portEXIT_CRITICAL(&mux);}
     state(fault?OFT_BLE_FAULT:OFT_BLE_IDLE,detail);
 }
-static void enqueue(const event_t *e){if(xQueueSend(events,e,0)!=pdTRUE&&e->kind!=EV_ADV)atomic_store(&overflow,true);}
+static void enqueue(const event_t *e){if(xQueueSend(events,e,0)!=pdTRUE&&e->kind!=EV_ADV){atomic_store(&overflow,true);wake_ble();}}
 static uint16_t uuid16(const ble_uuid_any_t *uuid)
 {
     if(uuid->u.type==BLE_UUID_TYPE_16)return uuid->u16.value;
@@ -86,11 +89,11 @@ static int gap_event(struct ble_gap_event *e,void *unused)
     case BLE_GAP_EVENT_CONNECT:
         v.kind=EV_CONNECTED;v.status=e->connect.status;v.connection=e->connect.conn_handle;enqueue(&v);break;
     case BLE_GAP_EVENT_DISCONNECT:
-        atomic_store(&disconnected,true);break;
+        atomic_store(&disconnected,true);wake_ble();break;
     case BLE_GAP_EVENT_NOTIFY_RX:
         v.kind=EV_NOTIFY;v.connection=e->notify_rx.conn_handle;v.a=e->notify_rx.attr_handle;
         v.size=OS_MBUF_PKTLEN(e->notify_rx.om);
-        if(v.size>sizeof(v.data)||os_mbuf_copydata(e->notify_rx.om,0,v.size,v.data))atomic_store(&overflow,true);
+        if(v.size>sizeof(v.data)||os_mbuf_copydata(e->notify_rx.om,0,v.size,v.data)){atomic_store(&overflow,true);wake_ble();}
         else enqueue(&v);
         break;
     case BLE_GAP_EVENT_PASSKEY_ACTION:
@@ -128,17 +131,11 @@ static void scan(void)
 static void advertisement(const event_t *e)
 {
     if(view.state!=OFT_BLE_SCANNING)return;
-    portENTER_CRITICAL(&mux);view.advertisements++;portEXIT_CRITICAL(&mux);
     struct ble_hs_adv_fields f;
     if(ble_hs_adv_parse_fields(&f,e->data,e->size))return;
     bool fff0=false;for(unsigned i=0;i<f.num_uuids16;i++)if(f.uuids16[i].value==0xfff0)fff0=true;
     bool dji=f.mfg_data_len>=2&&f.mfg_data[0]==0xaa&&f.mfg_data[1]==8;
-    if(dji||fff0){
-        char raw[63];for(unsigned j=0;j<e->size;j++)snprintf(raw+j*2,3,"%02x",e->data[j]);raw[e->size*2]=0;
-        bool known=have_remembered&&remembered[0]==e->address_type&&!memcmp(remembered+1,e->address,6);
-        ESP_LOGI(TAG,"advertisement known=%d type=%u name=%.*s raw=%s",known,e->address_type,(int)f.name_len,f.name? (const char*)f.name:"",raw);
-    }
-    portENTER_CRITICAL(&mux);view.dji_advertisements+=dji;view.fff0_advertisements+=fff0;portEXIT_CRITICAL(&mux);
+    if(dji||fff0)ESP_LOGI(TAG,"advertisement type=%u name=%.*s",e->address_type,(int)f.name_len,f.name?(const char*)f.name:"");
     /* Model signature from the already verified Pocket 3 advertisement;
        FFF0 alone is insufficient to operate an unrelated DJI device. */
     bool model=oft_p3_advertisement(f.mfg_data,f.mfg_data_len);
@@ -154,8 +151,9 @@ static void advertisement(const event_t *e)
         else if(!c->name[0])strlcpy(c->name,"Pocket 3 (advertisement)",sizeof(c->name));
     }
     portEXIT_CRITICAL(&mux);
+    wake_ui();
     if(i<OFT_BLE_CHOICES&&have_remembered&&auto_select&&remembered[0]==e->address_type&&memcmp(remembered+1,e->address,6)==0){
-        auto_select=false;atomic_store(&user_request,(int)i);
+        auto_select=false;atomic_store(&user_request,(int)i);wake_ble();
     }
 }
 static void remember(const oft_ble_choice_t *c)
@@ -180,10 +178,7 @@ static bool send_command(oft_p3_command_t cmd,bool reply,uint16_t seq_override)
         if(ble_gattc_write_no_rsp_flat(connection,write_handle,raw+offset,part)){
             stop_link(true,"BLE write failed; stopped");return false;
         }
-        portENTER_CRITICAL(&mux);view.writes++;portEXIT_CRITICAL(&mux);
     }
-    /* No raw payload/credentials or identifiers in diagnostic output. */
-    ESP_LOGI(TAG,"send profile=%u seq=%u bytes=%u",cmd,seq,(unsigned)n);
     if(reply){pending_command=cmd;pending_sequence=seq;deadline=esp_timer_get_time()+15000000;}
     return true;
 }
@@ -195,9 +190,7 @@ static void authenticated(void)
 static void notification_frame(const oft_duml_frame_t *f,void *unused)
 {
     (void)unused;if(closing)return;uint8_t battery;
-    portENTER_CRITICAL(&mux);view.frames++;
-    if(oft_p3_battery(f,&battery)){view.battery_valid=true;view.battery=battery;view.battery_updated_us=esp_timer_get_time();}
-    portEXIT_CRITICAL(&mux);
+    if(oft_p3_battery(f,&battery)){portENTER_CRITICAL(&mux);view.battery_valid=true;view.battery=battery;portEXIT_CRITICAL(&mux);wake_ui();}
     if(view.state==OFT_BLE_CONFIRM&&f->sender==7&&f->receiver==2&&f->cmd_set==7&&f->cmd_id==0x46&&f->flags==0x40){
         if(f->payload_size!=1||f->payload[0]!=1){stop_link(true,"Unexpected Pocket confirmation");return;}
         if(!send_command(OFT_P3_PAIR_ACK,false,f->sequence))return;
@@ -207,8 +200,6 @@ static void notification_frame(const oft_duml_frame_t *f,void *unused)
         send_command(OFT_P3_PAIR_STATUS,true,0);return;
     }
     if(!oft_p3_ble_reply_matches(pending_command,pending_sequence,f))return;
-    portENTER_CRITICAL(&mux);view.matched_replies++;view.last_reply_flags=f->flags;portEXIT_CRITICAL(&mux);
-    ESP_LOGI(TAG,"reply profile=%u seq=%u flags=%02x payload_bytes=%u",pending_command,f->sequence,f->flags,(unsigned)f->payload_size);
     oft_p3_command_t cmd=pending_command;pending_command=OFT_P3_COMMAND_COUNT;deadline=0;
     if(cmd==OFT_P3_PAIR_STATUS){
         if(f->payload_size==2&&f->payload[0]==0){portENTER_CRITICAL(&mux);view.pairing_status=f->payload[1];portEXIT_CRITICAL(&mux);}
@@ -222,13 +213,13 @@ static void notification_frame(const oft_duml_frame_t *f,void *unused)
         if(!oft_p3_wifi_string(f->payload,f->payload_size,true,password,sizeof(password))){stop_link(true,"Invalid Pocket password response");return;}
         if(!oft_network_join(ssid,password)){stop_link(true,"Hotspot join queue unavailable");return;}
         state(OFT_BLE_READY,"Paired; joining hotspot; controls MOCK");
-        ESP_LOGI(TAG,"credentials validated in RAM; SSID/password omitted");
         erase_secrets(); /* network owner now has the only credential copy */
     }
 }
 static void handle(const event_t *e)
 {
     int rc=0;
+    if(e->kind==EV_WAKE)return;
     if(e->kind==EV_SYNC){
         rc=ble_hs_util_ensure_addr(0);if(!rc)rc=ble_hs_id_infer_auto(0,&own_address_type);
         if(rc){stop_link(true,"BLE identity unavailable");return;}synced=true;scan();return;
@@ -248,7 +239,6 @@ static void handle(const event_t *e)
         switch(e->kind){
         case EV_MTU:
             if(e->status){stop_link(true,"ATT MTU exchange failed");return;}
-            portENTER_CRITICAL(&mux);view.mtu=e->a;portEXIT_CRITICAL(&mux);
             rc=ble_gattc_disc_svc_by_uuid(connection,BLE_UUID16_DECLARE(0xfff0),service_cb,NULL);break;
         case EV_SERVICE:
             if(!e->status){if(svc_start){stop_link(true,"Ambiguous FFF0 service");return;}svc_start=e->a;svc_end=e->b;}
@@ -276,7 +266,6 @@ static void handle(const event_t *e)
             break;
         case EV_NOTIFY:
             if(e->a==notify_handle&&subscribed){
-                portENTER_CRITICAL(&mux);view.notifications++;portEXIT_CRITICAL(&mux);
                 oft_duml_feed(&stream,e->data,e->size,notification_frame,NULL);
                 /* A callback can fault the session. Clear sensitive residuals
                    only after feed returns; never mutate its buffer mid-frame. */
@@ -287,13 +276,23 @@ static void handle(const event_t *e)
     }
     if(rc){ESP_LOGW(TAG,"GATT operation failed status=%d",rc);stop_link(true,"GATT discovery/subscription failed");}
 }
+static TickType_t next_wait_ticks(int64_t now)
+{
+    int64_t next=INT64_MAX;
+    if(!closing&&heartbeat_enabled&&next_heartbeat<next)next=next_heartbeat;
+    if(!closing&&query_due&&query_due<next)next=query_due;
+    if(!closing&&deadline&&deadline<next)next=deadline;
+    if(next==INT64_MAX)return portMAX_DELAY;
+    int64_t rem_ms=(next-now+999)/1000;
+    return rem_ms<=0?0:pdMS_TO_TICKS((uint32_t)rem_ms)+1;
+}
 static void manager(void *unused)
 {
-    (void)unused;event_t e;
+    (void)unused;static event_t e;
     for(;;){
         if(atomic_exchange(&overflow,false))stop_link(true,"BLE event queue overflow; stopped");
         if(atomic_exchange(&disconnected,false)){
-            connection=BLE_HS_CONN_HANDLE_NONE;portENTER_CRITICAL(&mux);view.disconnects++;view.battery_valid=false;portEXIT_CRITICAL(&mux);
+            connection=BLE_HS_CONN_HANDLE_NONE;portENTER_CRITICAL(&mux);view.battery_valid=false;portEXIT_CRITICAL(&mux);
             if(!closing)stop_link(true,"Pocket disconnected; tap Scan");
         }
         int choice=atomic_exchange(&user_request,-1);
@@ -308,7 +307,6 @@ static void manager(void *unused)
             int rc=ble_gap_connect(own_address_type,&address,10000,NULL,gap_event,NULL);
             if(rc)stop_link(true,"BLE connect request failed");
         }
-        if(xQueueReceive(events,&e,pdMS_TO_TICKS(20))==pdTRUE)handle(&e);
         int64_t now=esp_timer_get_time();
         if(!closing&&heartbeat_enabled&&now>=next_heartbeat){next_heartbeat=now+1000000;send_command(OFT_P3_BLE_HEARTBEAT,false,0);}
         if(!closing&&query_due&&now>=query_due){query_due=0;ssid_attempts++;send_command(OFT_P3_SSID,true,0);}
@@ -319,15 +317,18 @@ static void manager(void *unused)
             else if(pending_command==OFT_P3_PASSWORD)stop_link(true,"Password response timeout");
             else stop_link(true,"BLE discovery/confirmation timeout");
         }
+        if(xQueueReceive(events,&e,next_wait_ticks(esp_timer_get_time()))==pdTRUE)handle(&e);
     }
 }
 bool oft_ble_select(unsigned index)
 {
     if(index>=OFT_BLE_CHOICES)return false;
-    int expected=-1;return atomic_compare_exchange_strong(&user_request,&expected,(int)index);
+    int expected=-1;bool ok=atomic_compare_exchange_strong(&user_request,&expected,(int)index);
+    if(ok)wake_ble();
+    return ok;
 }
-void oft_ble_disconnect(void){atomic_store(&user_request,-2);}
-void oft_ble_rescan(void){atomic_store(&user_request,-3);}
+void oft_ble_disconnect(void){atomic_store(&user_request,-2);wake_ble();}
+void oft_ble_rescan(void){atomic_store(&user_request,-3);wake_ble();}
 esp_err_t oft_ble_start(void)
 {
     if(events)return ESP_ERR_INVALID_STATE;

@@ -20,5 +20,6 @@ lv_obj_t *text(lv_obj_t *parent, const lv_font_t *font, lv_color_t color, const 
 void set_text(lv_obj_t *label, const char *words);
 void set_text_color(lv_obj_t *obj, lv_color_t color);
 void set_fill(lv_obj_t *obj, lv_color_t color);
+void set_width(lv_obj_t *obj, int width);
 void set_enabled(lv_obj_t *obj, bool enabled);
 void set_ring(lv_obj_t *obj, bool on);

@@ -48,5 +48,13 @@ static void test_touch_longpress_cancel(void)
     TEST_ASSERT_EQUAL_UINT(OFT_LEASE_NONE,oft_touch_lease_step(&l,s,r,s.at));s.count=0;s.at+=20000;
     TEST_ASSERT_EQUAL_UINT(OFT_LEASE_NONE,oft_touch_lease_step(&l,s,r,s.at));TEST_ASSERT_FALSE(l.pending);
 }
+static void test_touch_hold_after_idle(void)
+{
+    oft_lease_t l={0};oft_touch_region_t r={true,48,104,432,392,1000};oft_touch_sample_t s={true,0,240,240,1000};
+    oft_touch_lease_step(&l,s,r,s.at);
+    TEST_ASSERT_EQUAL_UINT(OFT_LEASE_NONE,oft_touch_lease_step(&l,s,r,s.at+150000)); /* the last look before touch.c sleeps */
+    l.last_step=0;
+    s.count=1;s.at+=5000000;r.at=s.at;arm_test_lease(&l,&s,&r);
+}
 void oft_touch_lease_selftests(void)
-{RUN_TEST(test_touch_press_release_and_lock);RUN_TEST(test_touch_stale_and_error_fail_closed);RUN_TEST(test_touch_ui_lease_and_multiple_contacts);RUN_TEST(test_touch_longpress_cancel);}
+{RUN_TEST(test_touch_hold_after_idle);RUN_TEST(test_touch_press_release_and_lock);RUN_TEST(test_touch_stale_and_error_fail_closed);RUN_TEST(test_touch_ui_lease_and_multiple_contacts);RUN_TEST(test_touch_longpress_cancel);}

@@ -200,6 +200,7 @@ void app_main(void) {
     home_init(&config, woke ? &saved : NULL, home_changed);
     if (woke) ui_settings = kept;
     // Beside the screen's start-up, which is mostly waiting.
+    setting_up = !wifi_has_saved();
     pthread_t wifi;
     pthread_create(&wifi, NULL, start_wifi, NULL);
     home_start_threads();
@@ -226,12 +227,12 @@ void app_main(void) {
 
     // Not before `board_init` has marked the pins that must hold: sleep would cut the screen off as it starts.
     esp_pm_configure(&(esp_pm_config_t){.max_freq_mhz = 320, .min_freq_mhz = 40, .light_sleep_enable = true});
-    pthread_join(wifi, NULL);
     ui_init();
-    if (setting_up) ui_show_wifi();
+    if (setting_up) { pthread_join(wifi, NULL); ui_show_wifi(); }
     board_screen_on();
     light_screen(false);
     ESP_LOGW("home", "first frame after %d ms, %d bytes free", (int)ticks(), (int)esp_get_free_heap_size());
+    if (!setting_up) pthread_join(wifi, NULL);
     show_battery();
     lv_indev_wait_release(touch);           // a finger already on the glass presses nothing
 
@@ -257,6 +258,6 @@ void app_main(void) {
         if (next < until) until = next;
         if (!watch_pins() && until > 50) until = 50;
         if (boot_waits && until > 20) until = 20;
-        ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(until ? until : 1));
+        ulTaskNotifyTake(pdTRUE, LV_MAX(1, pdMS_TO_TICKS(until)));
     }
 }

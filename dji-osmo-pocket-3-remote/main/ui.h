@@ -3,6 +3,7 @@
 #include <stdbool.h>
 
 void ui_init(void);
+void ui_poll(void);
 void ui_set_battery(int percent, bool charging);
 // Stops the gimbal and lists the apps.
 void ui_show_apps(void);

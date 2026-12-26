@@ -12,6 +12,7 @@
 #include <esp_lcd_panel_ops.h>
 #include <esp_lcd_touch_cst9220.h>
 #include <esp_ota_ops.h>
+#include <esp_rom_sys.h>
 #include <esp_sleep.h>
 #include <esp_system.h>
 #include <esp_timer.h>
@@ -20,7 +21,7 @@
 #include <i2c_bus.h>
 #include <lvgl.h>
 
-enum { SIZE = 480, LINES = 48, PIN_SDA = 56, PIN_SCL = 3, PIN_MOTOR = 8, PIN_RAIL = 60, PIN_LCD_CS = 50,
+enum { SIZE = 480, LINES = 24, PIN_SDA = 56, PIN_SCL = 3, PIN_MOTOR = 8, PIN_RAIL = 60, PIN_LCD_CS = 50,
        PIN_LCD_CLK = 42, PIN_LCD_D0 = 36, PIN_LCD_D1 = 51, PIN_LCD_D2 = 35, PIN_LCD_D3 = 9, PIN_LCD_RST = 44 };
 #define LCD_HOST SPI3_HOST
 
@@ -29,6 +30,7 @@ static esp_lcd_touch_handle_t touch;
 static i2c_master_bus_handle_t bus;
 static bq27220_handle_t gauge;
 static esp_timer_handle_t motor_off;
+static int64_t awake_us;           // when the panel had left its sleep, or 0
 
 // The rail is active low. Ramped, so that the screen's inrush doesn't pull the small battery down.
 static void rail_on(void) {
@@ -39,7 +41,7 @@ static void rail_on(void) {
     for (int duty = 255; duty >= 0; duty -= 17) {
         ledc_set_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_1, duty);
         ledc_update_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_1);
-        vTaskDelay(1);
+        esp_rom_delay_us(1000);
     }
     ledc_stop(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_1, 0);
     // A plain output from here on, or the PWM would keep the chip from sleeping.
@@ -64,10 +66,10 @@ static void round_area(lv_event_t *e) {
     area->y1 &= ~1; area->y2 |= 1;
 }
 
-// Espressif's values, with the 120 ms the CO5300 needs after Sleep Out instead of their 600.
+// Espressif's values. The CO5300 needs 120 ms after Sleep Out before it shows anything, which `board_screen_on` waits for once it has drawn.
 // Outside any function, as the driver reads them again at every wake.
 static const co5300_lcd_init_cmd_t commands[] = {
-    {0x11, NULL, 0, 120}, {0xFE, (uint8_t[]){0x20}, 1, 0}, {0x19, (uint8_t[]){0x10}, 1, 0}, {0x1C, (uint8_t[]){0xA0}, 1, 0},
+    {0x11, NULL, 0, 20}, {0xFE, (uint8_t[]){0x20}, 1, 0}, {0x19, (uint8_t[]){0x10}, 1, 0}, {0x1C, (uint8_t[]){0xA0}, 1, 0},
     {0xFE, (uint8_t[]){0x00}, 1, 0}, {0xC4, (uint8_t[]){0x80}, 1, 0}, {0x3A, (uint8_t[]){0x55}, 1, 0}, {0x53, (uint8_t[]){0x20}, 1, 0},
     {0x51, (uint8_t[]){0x00}, 1, 0}, {0x63, (uint8_t[]){0xFF}, 1, 0},
 };
@@ -92,6 +94,7 @@ static void screen_init(void) {
     ESP_ERROR_CHECK(esp_lcd_new_panel_co5300(io, &config, &panel));
     ESP_ERROR_CHECK(esp_lcd_panel_reset(panel));
     ESP_ERROR_CHECK(esp_lcd_panel_init(panel));
+    awake_us = esp_timer_get_time();
 
     int bytes = SIZE * LINES * 2;
     lv_display_set_color_format(display, LV_COLOR_FORMAT_RGB565_SWAPPED);
@@ -139,13 +142,17 @@ void board_brightness(int percent) { esp_lcd_panel_co5300_set_brightness(panel, 
 void board_screen_off(void) {
     esp_lcd_panel_disp_on_off(panel, false);
     esp_lcd_panel_disp_sleep(panel, true);
+    awake_us = 0;
 }
 
 void board_screen_on(void) {
     // The driver sleeps the panel so deeply that it forgets its picture.
     esp_lcd_panel_disp_sleep(panel, false);
+    if (!awake_us) awake_us = esp_timer_get_time();
     lv_obj_invalidate(lv_screen_active());
     lv_refr_now(NULL);
+    int64_t left = awake_us + 120000 - esp_timer_get_time();
+    if (left > 0) vTaskDelay(pdMS_TO_TICKS(left / 1000) + 2);
     esp_lcd_panel_disp_on_off(panel, true);
 }
 

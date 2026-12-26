@@ -337,9 +337,11 @@ static int light_shown(void) { return ui.page == MAIN_PAGE ? MAIN_LIGHT : SIDE_L
 static void tap_light_power(lv_event_t *e) { home_light_power(light_shown(), !v.home.light[light_shown()].on); }
 
 static void place_knob(int i, int permille) {
-    if (permille < 0) { lv_obj_add_flag(ui.knob[i], LV_OBJ_FLAG_HIDDEN); return; }
-    lv_obj_remove_flag(ui.knob[i], LV_OBJ_FLAG_HIDDEN);
-    lv_obj_set_x(ui.knob[i], 10 + permille * (WIDE - KNOB - 20) / 1000);
+    bool hide = permille < 0;
+    if (lv_obj_has_flag(ui.knob[i], LV_OBJ_FLAG_HIDDEN) != hide) lv_obj_set_flag(ui.knob[i], LV_OBJ_FLAG_HIDDEN, hide);
+    if (hide) return;
+    int x = 10 + permille * (WIDE - KNOB - 20) / 1000;
+    if (lv_obj_get_style_x(ui.knob[i], 0) != x) lv_obj_set_x(ui.knob[i], x);
 }
 
 static int finger_permille(void) {
@@ -379,12 +381,14 @@ static void track(int i, const char *name, const lv_grad_dsc_t *gradient, lv_eve
     lv_obj_remove_flag(track, LV_OBJ_FLAG_GESTURE_BUBBLE);
     lv_obj_add_event_cb(track, on_press, LV_EVENT_PRESSED, NULL);
     lv_obj_add_event_cb(track, dragged, LV_EVENT_PRESSING, (void *)(intptr_t)i);
+    if (!gradient) return;
     ui.knob[i] = box(track, 0, 10, KNOB, TRACK_H - 20, KNOB / 2, lv_color_white());
     lv_obj_set_style_border_color(ui.knob[i], lv_color_black(), 0);
     lv_obj_set_style_border_width(ui.knob[i], 3, 0);
 }
 
 static lv_grad_dsc_t gradients[2];
+static bool grads_ready;
 
 static void set_gradient(lv_grad_dsc_t *gradient, const lv_color_t *colors, int count) {
     *gradient = (lv_grad_dsc_t){0};
@@ -395,12 +399,15 @@ static void set_gradient(lv_grad_dsc_t *gradient, const lv_color_t *colors, int 
 
 static void build_light(void) {
     header(light_names[light_shown()], tap_light_power);
-    // Dimmed: full colours would light a third of the panel.
-    set_gradient(&gradients[0], (lv_color_t[]){mix(kelvin_color(2000), lv_color_black(), 60), mix(kelvin_color(4000), lv_color_black(), 60),
-                                               mix(kelvin_color(6500), lv_color_black(), 60)}, 3);
-    lv_color_t hues[7];
-    for (int i = 0; i < 7; i++) hues[i] = lv_color_hsv_to_rgb(i * 60 % 360, 90, 62);
-    set_gradient(&gradients[1], hues, 7);
+    if (!grads_ready) {
+        grads_ready = true;
+        // Dimmed: full colours would light a third of the panel.
+        set_gradient(&gradients[0], (lv_color_t[]){mix(kelvin_color(2000), lv_color_black(), 60), mix(kelvin_color(4000), lv_color_black(), 60),
+                                                   mix(kelvin_color(6500), lv_color_black(), 60)}, 3);
+        lv_color_t hues[7];
+        for (int i = 0; i < 7; i++) hues[i] = lv_color_hsv_to_rgb(i * 60 % 360, 90, 62);
+        set_gradient(&gradients[1], hues, 7);
+    }
     static const char *const names[] = {"Brightness", "Warmth", "Colour"};
     for (int i = 0; i < 3; i++) track(i, names[i], i ? &gradients[i - 1] : NULL, drag_light);
 }
@@ -412,8 +419,7 @@ static void refresh_light(void) {
     set_status(problem(v.light_status[light_shown()]), words);
     set_power(ui.power, ui.power_icon, light->on, light_color(light));
     set_text(ui.texts[0], light->on && light->bri ? words : "");
-    lv_obj_set_flag(ui.knob[0], LV_OBJ_FLAG_HIDDEN, true);
-    lv_obj_set_width(ui.fill, light->on && light->bri ? TRACK_H + light->bri * (WIDE - TRACK_H) / 255 : 0);
+    set_width(ui.fill, light->on && light->bri ? TRACK_H + light->bri * (WIDE - TRACK_H) / 255 : 0);
     set_fill(ui.fill, mix(light_color(light), CARD, 45));
     bool white = light->on && !light->colored && light->kelvin;
     snprintf(words, sizeof words, white ? "%dK" : "", light->kelvin);
@@ -441,7 +447,10 @@ static void build_aircon(void) {
     ui.cards[7] = step_button(20, ICON_MINUS, -1);
     ui.cards[6] = step_button(SIZE - 132, ICON_ADD, 1);
     ui.texts[6] = text(ui.screen, &digits108, TEXT, "");
+    // The degree sign hangs, so the digits are what is centred.
+    lv_obj_align(ui.texts[6], LV_ALIGN_TOP_MID, 12, 122);
     ui.texts[7] = text(ui.screen, &text44, TEXT, "");
+    lv_obj_align(ui.texts[7], LV_ALIGN_TOP_MID, 0, 150);
     for (int i = 0; i < AC_PRESETS; i++)
         icon_button(i, EDGE + i * 118, 258, 110, 110, 34, HEX(ac_presets[i].color), ac_presets[i].icon, ac_presets[i].name, tap_ac_preset);
     link_button(4, EDGE, 380, 228, 92, "Mode & Fan", MODE_FAN);
@@ -459,9 +468,6 @@ static void refresh_aircon(void) {
     set_text(ui.texts[6], has_temp || !ac->known ? words : "");
     set_text(ui.texts[7], has_temp || !ac->known ? "" : mode_names[ac->mode]);
     set_text_color(ui.texts[6], on ? TEXT : DIM);
-    // The degree sign hangs, so the digits are what is centred.
-    lv_obj_align(ui.texts[6], LV_ALIGN_TOP_MID, 12, 122);
-    lv_obj_align(ui.texts[7], LV_ALIGN_TOP_MID, 0, 150);
     set_enabled(ui.cards[7], has_temp && ac->temp > MIN_TEMP);
     set_enabled(ui.cards[6], has_temp && ac->temp < MAX_TEMP);
     snprintf(words, sizeof words, "%s \u00B7 %s", mode_names[ac->mode], fan_names[ac->fan]);
@@ -566,7 +572,6 @@ static void tap_buzz(lv_event_t *e) {
 static void build_settings(void) {
     header("Settings", NULL);
     track(0, "Brightness", NULL, drag_brightness);
-    lv_obj_add_flag(ui.knob[0], LV_OBJ_FLAG_HIDDEN);
     set_fill(ui.fill, HEX(0x6A6A72));
     lv_obj_set_pos(text(ui.screen, &text24, DIM, "Screen off after"), 28, 228);
     for (int i = 0; i < 4; i++) {
@@ -584,7 +589,7 @@ static void refresh_settings(void) {
     snprintf(words, sizeof words, "%d%%", ui_brightness());
     set_text(ui.texts[0], words);
     set_status(NULL, !v.home.utc_offset ? "" : is_night() ? "Back to normal at 07:00" : "Back to normal at 21:00");
-    lv_obj_set_width(ui.fill, TRACK_H + ui_brightness() * (WIDE - TRACK_H) / 100);
+    set_width(ui.fill, TRACK_H + ui_brightness() * (WIDE - TRACK_H) / 100);
     for (int i = 0; i < 4; i++) set_fill(ui.cards[i], ui_settings.off_seconds == off_times[i].seconds ? HEX(0x55555C) : CARD);
     set_text(ui.texts[4], ui_settings.buzz ? "On" : "Off");
 }
@@ -718,7 +723,6 @@ static void show(page_t page) {
     builders[page]();
     ui_refresh();
     lv_screen_load(ui.screen);
-    lv_obj_update_layout(ui.screen);
     if (old) lv_obj_delete_async(old);
 }
 

@@ -41,7 +41,6 @@ static oft_udp_snapshot_t udp;
 static oft_ble_snapshot_t ble;
 static oft_network_snapshot_t wifi;
 static oft_settings_snapshot_t set;
-static uint16_t *pixels;
 static uint32_t shown;
 static lv_image_dsc_t image;
 
@@ -164,8 +163,8 @@ static void refresh_live(void) {
 
     oft_video_snapshot_t video;
     oft_video_snapshot(&video);
-    if (video.ready && !pixels) pixels = malloc(OFT_VIDEO_WIDTH * OFT_VIDEO_HEIGHT * 2);
-    uint32_t next = pixels ? oft_video_copy(pixels, OFT_VIDEO_WIDTH * OFT_VIDEO_HEIGHT * 2, shown) : 0;
+    const uint16_t *pixels = NULL;
+    uint32_t next = oft_video_latest(shown, &pixels);
     if (next) {
         image = (lv_image_dsc_t){.header = {.magic = LV_IMAGE_HEADER_MAGIC, .w = OFT_VIDEO_WIDTH, .h = OFT_VIDEO_HEIGHT, .stride = OFT_VIDEO_WIDTH * 2,
                                             .cf = LV_DRAW_SW_SUPPORT_RGB565_SWAPPED ? LV_COLOR_FORMAT_RGB565_SWAPPED : LV_COLOR_FORMAT_RGB565},
@@ -277,7 +276,7 @@ static void refresh_menu(void) {
     snprintf(words, sizeof words, zooms ? "Zoom %d.%dx" : "No zoom", zoom / NO_ZOOM, zoom % NO_ZOOM * 10 / NO_ZOOM);
     set_text(ui.texts[2], words);
     set_enabled(ui.cards[2], zooms);
-    lv_obj_set_width(ui.fill, zooms ? 64 + LV_CLAMP(0, zoom - NO_ZOOM, widest - NO_ZOOM) * (WIDE - 64) / (widest - NO_ZOOM) : 0);
+    set_width(ui.fill, zooms ? 64 + LV_CLAMP(0, zoom - NO_ZOOM, widest - NO_ZOOM) * (WIDE - 64) / (widest - NO_ZOOM) : 0);
 
     bool sized = photo() ? s->photo_valid : s->video_valid && oft_settings_resolution(s->resolution), rated = photo() ? s->photo_file_valid : s->video_valid;
     set_text(ui.texts[3], !sized ? "Size" : photo() ? shape_name(s->photo_aspect) : oft_settings_resolution(s->resolution));
@@ -456,7 +455,7 @@ static void show(page_t page) {
     if (old) lv_obj_delete_async(old);
 }
 
-static void refresh(lv_timer_t *timer) {
+void ui_poll(void) {
     oft_udp_snapshot(&udp);
     oft_ble_snapshot(&ble);
     oft_network_snapshot(&wifi);
@@ -471,6 +470,7 @@ static void refresh(lv_timer_t *timer) {
     oft_video_visible(ui.page == LIVE);
     refresh_page();
 }
+static void refresh(lv_timer_t *timer) { ui_poll(); }
 
 void ui_init(void) {
     show(CONNECT);

@@ -94,7 +94,9 @@ size_t oft_settings_build(oft_setting_action_t c,unsigned a,unsigned b,uint16_t 
            compatibility fix. No speculative alternate subscription sweep. */
         p[4]=sub;p[5]=sub>>8;p[11]=len+6;p[13]=len;memcpy(p+15,keys[c],len);n=19+len;receiver=0x28;set=0;id=0x99;
     }else switch(c){
-    case OFT_SET_VIDEO:if(!oft_settings_resolution(a)||b<1||b>6)return 0;id=0x18;n=5;p[0]=a;p[1]=b;break;
+    case OFT_SET_VIDEO:
+        if(!oft_settings_resolution(a)||b<1||b>6)return 0;
+        id=0x18;n=5;p[0]=a;p[1]=b;break;
     case OFT_SET_ZOOM:if(a<217||a>868||b)return 0;id=0xb8;n=4;p[0]=0x0a;p[1]=0x4e;p[2]=a;p[3]=a>>8;break;
     case OFT_SET_MODE:if((a!=1&&a!=5)||b)return 0;id=0xe1;n=1;p[0]=a;break;
     case OFT_SET_PHOTO_SIZE:if(a>5||(b!=1&&b!=3))return 0;id=0x12;n=2;p[0]=a;p[1]=b;break;

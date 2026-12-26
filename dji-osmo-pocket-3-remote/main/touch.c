@@ -15,7 +15,7 @@ static oft_touch_sample_t latest;
 static oft_touch_region_t area;
 static TaskHandle_t sampler;
 
-void wake_ui_from_isr(void) {
+void IRAM_ATTR wake_ui_from_isr(void) {
     BaseType_t woken = pdFALSE;
     if (sampler) vTaskNotifyGiveFromISR(sampler, &woken);
     portYIELD_FROM_ISR(woken);
@@ -27,13 +27,23 @@ void touch_tilt_area(const lv_area_t *a, bool enabled) {
     portEXIT_CRITICAL(&lock);
 }
 
+bool touch_is_active(void) {
+    portENTER_CRITICAL(&lock);
+    oft_touch_sample_t s = latest;
+    portEXIT_CRITICAL(&lock);
+    return s.valid && (s.count > 0 || esp_timer_get_time() - s.at < 120000);
+}
+
 static void sample(void *unused) {
     oft_lease_t lease = {0};
-    TickType_t tick = xTaskGetTickCount();
     gpio_intr_enable(PIN_TOUCH);
-    for (;; xTaskDelayUntil(&tick, pdMS_TO_TICKS(20))) {
-        // Without an interrupt there is no news, and an old touch must not pass for a new one.
-        bool news = ulTaskNotifyTake(pdTRUE, 0);
+    for (;;) {
+        portENTER_CRITICAL(&lock);
+        oft_touch_sample_t cur = latest;
+        portEXIT_CRITICAL(&lock);
+        bool active = (cur.valid && (cur.count > 0 || esp_timer_get_time() - cur.at < 150000)) || lease.held || lease.pending;
+        if (!active) lease.last_step = 0;       // or the wait would pass for a stall, which blocks the next hold
+        bool news = ulTaskNotifyTake(pdTRUE, active ? pdMS_TO_TICKS(20) : portMAX_DELAY);
         int fingers = 0, x = 0, y = 0;
         if (news) {
             // On again before the read, so that a report during it is not lost.
@@ -49,6 +59,7 @@ static void sample(void *unused) {
         oft_touch_sample_t s = latest;
         oft_touch_region_t r = area;
         portEXIT_CRITICAL(&lock);
+        if (news) wake_ui();
 
         oft_udp_snapshot_t udp;
         oft_udp_snapshot(&udp);
@@ -82,8 +93,8 @@ static void read_touch(lv_indev_t *indev, lv_indev_data_t *data) {
 lv_indev_t *touch_start(void) {
     lv_indev_t *indev = lv_indev_create();
     lv_indev_set_type(indev, LV_INDEV_TYPE_POINTER);
+    lv_indev_set_mode(indev, LV_INDEV_MODE_EVENT);
     lv_indev_set_read_cb(indev, read_touch);
-    lv_timer_set_period(lv_indev_get_read_timer(indev), 20);
     xTaskCreatePinnedToCoreWithCaps(sample, "touch", 4096, NULL, 5, &sampler, 0, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT | MALLOC_CAP_DMA);
     return indev;
 }

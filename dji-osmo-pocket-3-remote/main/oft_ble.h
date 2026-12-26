@@ -12,13 +12,10 @@ typedef struct {
     oft_ble_state_t state;
     char detail[64];
     oft_ble_choice_t choices[OFT_BLE_CHOICES];
-    unsigned choice_count,advertisements,dji_advertisements,fff0_advertisements,notifications,frames,writes,errors,disconnects;
-    uint16_t mtu;
-    unsigned matched_replies;
-    uint8_t pairing_status,last_reply_flags;
+    unsigned choice_count;
+    uint8_t pairing_status;
     bool battery_valid;
     uint8_t battery;
-    int64_t battery_updated_us; /* provenance: decoded 0D/02, offset20, uint8 */
 } oft_ble_snapshot_t;
 esp_err_t oft_ble_start(void);
 void oft_ble_snapshot(oft_ble_snapshot_t *out);
