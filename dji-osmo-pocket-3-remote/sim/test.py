@@ -41,14 +41,41 @@ TESTS = [
     ("tilt-waits", READY + "picture\n" + TILTING + "tilt 0 0\nwait 200\n", ["tilt mode 1"]),
     ("tilt-tracks", READY + "picture\n" + TILTING + "tilt 1 1\nlimit 1\nwait 200\n", ["tilt mode 1"]),
     ("menu", MENU, []),
-    ("menu-recording", "recording 1\n" + MENU + "tap 83 293\ntap 383 48\n", []),
+    ("menu-recording", "recording 1\n" + MENU + "tap 83 293\ntap 216 48\n", []),
     ("exposure while recording", "recording 1\n" + MENU + "tap 240 198\n", ["set 27 16 0"]),
-    ("menu-photo", "mode photo\n" + MENU + "tap 197 48\n", ["set 22 1 0"]),
+    ("menu-photo", "mode photo\n" + MENU + "tap 142 48\n", ["set 22 1 0"]),
     ("menu-square", "mode photo\nsquare\n" + MENU, []),
     ("menu-portrait", "portrait 1\n" + MENU, []),
     ("menu-refused", MENU + "said The Pocket 3 refused\nwait 200\n", []),
     ("a square photo has no zoom to drag", "mode photo\nsquare\n" + MENU + "tap 240 130\nwait 150\n", ["set 27 16 0"]),
-    ("to photo", MENU + "tap 383 48\n", ["set 22 5 0"]),
+    ("to photo", MENU + "tap 216 48\n", ["set 22 5 0"]),
+    ("to timelapse", MENU + "tap 364 48\n", ["set 22 2 0"]),
+    ("to panorama", MENU + "tap 438 48\nwait 100\n", ["set 22 12 0"]),
+    ("slow-motion-not-seen", MENU + "tap 290 48\nwait 100\n", []),
+    ("to slow motion once the camera has shown it", "slowed\n" + MENU + "tap 290 48\n", ["set 22 0 0"]),
+    ("the mode it is in is not sent again", MENU + "tap 142 48\nwait 100\n", []),
+    ("menu-slow", "mic 0\nmode slow\n" + MENU, []),
+    ("menu-slow-240", "mode slow\nspeed 10 8\n" + MENU + "tap 380 266\nwait 150\n", []),
+    ("slow-no-color", "mode slow\nspeed 10 8\n" + MENU, []),
+    ("slow size", "mode slow\nspeed 10 8\n" + MENU + "tap 100 246\nwait 150\ntap 80 160\nwait 200\n", ["set 20 16 7"]),
+    ("slow rate", "mode slow\n" + MENU + "tap 240 246\nwait 150\ntap 240 160\nwait 200\n", ["set 20 16 10"]),
+    ("slow color", "mode slow\n" + MENU + "tap 397 246\nwait 150\ntap 240 160\n", ["set 28 60 0"]),
+    ("menu-timelapse", "mode timelapse\n" + MENU, []),
+    ("menu-timelapse-long", "mode timelapse\nlapse 5 0\n" + MENU + "tap 240 246\n", []),
+    ("menu-panorama", "mode panorama\n" + MENU, []),
+    ("panorama-shapes", "mode panorama\n" + MENU + "tap 240 246\nwait 150\n", []),
+    ("panorama shape", "mode panorama\n" + MENU + "tap 240 246\nwait 150\ntap 240 160\n", ["set 38 7 0"]),
+    ("only exposure slides in a panorama", "mic 3\nmode panorama\n" + MENU + "tap 460 130\nwait 200\n", ["set 27 19 0"]),
+    ("live-slow", "mic 0\ncard 5000\nmode slow\n" + PICTURE + "tap 414 446\nwait 100\n", ["set 35 1 0"]),
+    ("live-timelapse", "mic 0\ncard 5000\nmode timelapse\n" + PICTURE + "tap 414 446\ntap 414 364\nwait 100\n", ["shutter"]),
+    ("live-timelapse-recording", "mode timelapse\nrecording 1\nrecorded 65\n" + PICTURE + "tap 414 364\nwait 100\n", ["shutter"]),
+    ("live-panorama", "mode panorama\n" + PICTURE + "tap 414 364\nwait 100\n", ["shutter"]),
+    ("live-panorama-taking", "mode panorama\ntaking 1\n" + PICTURE + "tap 32 212\ntap 448 212\nai\nwait 100\n", []),
+    ("a slow size keeps to 120 fps where it can", "mode slow\nspeed 16 10\n" + MENU + "tap 100 246\nwait 150\ntap 397 160\nwait 200\n", ["set 20 10 7"]),
+    ("no tracking in slow motion", "mode slow\n" + PICTURE + "tap 240 143\nwait 100\n", []),
+    ("no tracking in a panorama", "mode panorama\n" + PICTURE + "press 100 64\nmove 188 162\nrelease\nwait 100\n", []),
+    ("holding AI goes from slow motion to photo", "mode slow\n" + READY + "ai\n", ["set 22 5 0"]),
+    ("the menu follows the camera to another mode", MENU + "mode panorama\nwait 250\ntap 240 246\nwait 150\ntap 80 160\n", ["set 38 5 0"]),
     ("zoom to the end", MENU + "tap 460 130\nwait 200\n", ["set 21 434 0"]),
     ("zoom in portrait", "portrait 1\n" + MENU + "tap 460 130\nwait 200\n", ["set 21 434 0"]),
     ("exposure to the end", MENU + "tap 460 198\nwait 200\n", ["set 27 19 0"]),
@@ -83,7 +110,7 @@ TESTS = [
     ("an interval turns the camera's timer off", PHOTO_MENU + "tap 122 353\nwait 150\ntap 240 160\nwait 150\ntap 358 353\nwait 150\n" + FIVE, ["set 29 3 0", "set 29 0 0", "interval 5 0"]),
     ("a timer turns the interval off", INTERVAL + FIVE + BACK + "tap 122 353\nwait 150\ntap 240 160\nwait 150\n", ["interval 5 0", "set 29 3 0", "interval 0 0"]),
     ("timer Off keeps the interval", INTERVAL + FIVE + BACK + "tap 122 353\nwait 150\ntap 83 160\nwait 150\n", ["interval 5 0", "set 29 0 0"]),
-    ("menu-running", RUNNING + "tap 66 364\nwait 150\ntap 383 48\ntap 197 48\ntap 122 272\ntap 358 272\ntap 122 353\ntap 358 353\nwait 150\n", STARTED),
+    ("menu-running", RUNNING + "tap 66 364\nwait 150\ntap 216 48\ntap 142 48\ntap 122 272\ntap 358 272\ntap 122 353\ntap 358 353\nwait 150\n", STARTED),
     ("exposure, zoom and center during a run", RUNNING + "tap 66 364\nwait 150\ntap 240 198\nwait 100\ntap 460 130\nwait 150\ntap 122 434\n", STARTED + ["set 27 16 0", "set 21 434 0", "center"]),
     ("holding AI keeps the mode during a run", RUNNING + "ai\nwait 100\n", STARTED),
     ("AI on the interval page starts from there", INTERVAL + FIVE + "button\nwait 250\ntap 122 434\n", ["interval 5 0", "run starts", "center"]),
@@ -209,6 +236,10 @@ def steering():
     if any(line[2] == "on" for line in tilt): problems.append(f"steers in tilt mode: {tilt}")
     held = steers(READY + "press 240 362\nmove 300 300\nhold\nmove 300 280\nwait 100\nrelease\n")
     if held[-1] != ("0.00", "0.00", "off") or [line[2] for line in held].count("off") != 1: problems.append(f"apps while steering: {held}")
+    turning = steers("mode panorama\ntaking 1\n" + READY + "press 240 362\nmove 300 300\nrelease\n")
+    if any(line[2] == "on" for line in turning): problems.append(f"steers during a panorama: {turning}")
+    cut = steers("mode panorama\n" + READY + "press 240 362\nmove 300 300\ntaking 1\nwait 250\nmove 300 280\nrelease\n")
+    if (off := [line[2] for line in cut].index("off")) and any(line[2] == "on" for line in cut[off:]): problems.append(f"a panorama does not stop the joystick: {cut}")
     under = [line for line in run(READY + "press 240 362\nmove 300 280\nhold\nwait 100\nrelease\nwait 100\n" + HOME_APP + "wait 600\n") if "steer" not in line]
     if under != ["disconnect", "switch app 0", "scan"]: problems.append(f"the steering finger closed the list: {under}")
     timed = "ble 2 0\nwait 1300\nble 7 0\nwait 250\nudp 4\nwait 250\n"
@@ -234,5 +265,5 @@ with ThreadPoolExecutor(6) as pool:
     problems = [p for p in pool.map(check, TESTS) if p] + stick.result()
 protocol = subprocess.run([HERE / "build/protocol"], capture_output=True, text=True)
 print(protocol.stdout, end="")
-print(*problems, f"{len(TESTS) + 17} screen checks, {len(problems)} failed", sep="\n")
+print(*problems, f"{len(TESTS) + 19} screen checks, {len(problems)} failed", sep="\n")
 sys.exit(bool(problems) or protocol.returncode)

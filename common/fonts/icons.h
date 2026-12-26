@@ -17,3 +17,8 @@
 #define ICON_AROUND "\xEE\xA8\xB8"
 #define ICON_MIC "\xEE\x80\xA9"
 #define ICON_MUTED "\xEE\x80\xAB"
+#define ICON_VIDEO "\xEE\x81\x8B"
+#define ICON_PHOTO "\xEE\x8E\xB0"
+#define ICON_SLOW "\xEE\x81\xA8"
+#define ICON_LAPSE "\xEE\x90\xA2"
+#define ICON_PANORAMA "\xEF\x82\x82"

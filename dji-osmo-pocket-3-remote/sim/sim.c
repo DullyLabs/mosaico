@@ -1,5 +1,5 @@
 // Runs the Pocket 3 screens on a Mac against a pretend camera, driven by lines on stdin: those of ../../common/sim/screen.h, and
-//   ble STATE CHOICES | wifi STATE | udp STATE | mode video|photo | portrait 0|1 | square | exposure EV | recording 0|1 | tilt CALIBRATED TRACKING | limit MASK | picture | said WORDS | battery PERCENT CHARGING | track X Y W H (thousandths) | untrack | mic GAIN | muted | card SECONDS-LEFT | recorded SECONDS | hold | boot | ai (held) | button (AI pressed) | taken N
+//   ble STATE CHOICES | wifi STATE | udp STATE | mode video|photo|slow|timelapse|panorama | slowed (it has shown slow motion before) | speed SIZE RATE (slow motion's, in the camera's numbers) | lapse TENTHS SECONDS | taking 0|1 (a panorama) | portrait 0|1 | square | exposure EV | recording 0|1 | tilt CALIBRATED TRACKING | limit MASK | picture | said WORDS | battery PERCENT CHARGING | track X Y W H (thousandths) | untrack | mic GAIN | muted | card SECONDS-LEFT | recorded SECONDS | hold | boot | ai (held) | button (AI pressed) | taken N
 #include "../../common/platform.h"
 #include "../../common/sim/screen.h"
 #include "../main/ui.h"
@@ -36,7 +36,7 @@ void oft_udp_input(const oft_input_t *in) {
 }
 void oft_udp_head_hold(bool held, bool new_press) {}
 void oft_udp_head_mode(bool on) { printf("tilt mode %d\n", on); udp.head_mode = on; }
-bool oft_udp_action(bool flip) { printf(flip ? "turn 180\n" : "center\n"); return true; }
+bool oft_udp_action(bool flip) { if (udp.panorama) return false; printf(flip ? "turn 180\n" : "center\n"); return true; }
 bool oft_udp_shutter(int64_t at) {
     bool was = interval.running;
     if (oft_interval_press(&interval, at, udp.state == OFT_UDP_READY && udp.camera.mode == OFT_CAPTURE_PHOTO)) printf(was ? "run stops\n" : "run starts\n");
@@ -89,10 +89,19 @@ static void before_frame(void) {
     udp.camera.updated_us = udp.battery_updated_us = esp_timer_get_time();
 }
 
-static void set_mode(bool photo) {
+static void set_mode(const char *name) {
+    static const struct { const char *name; oft_capture_mode_t mode; int raw; } modes[] = {
+        {"video", OFT_CAPTURE_VIDEO, OFT_MODE_VIDEO}, {"photo", OFT_CAPTURE_PHOTO, OFT_MODE_PHOTO}, {"slow", OFT_CAPTURE_SLOW, OFT_MODE_SLOW},
+        {"timelapse", OFT_CAPTURE_LAPSE, OFT_MODE_LAPSE}, {"panorama", OFT_CAPTURE_PANORAMA, OFT_MODE_PANORAMA}};
+    for (int i = 0; i < 5; i++) if (!strcmp(name, modes[i].name)) { udp.camera.mode = modes[i].mode; udp.camera.raw_mode = modes[i].raw; }
     udp.camera.valid = true;
-    udp.camera.mode = photo ? OFT_CAPTURE_PHOTO : OFT_CAPTURE_VIDEO;
-    udp.camera.raw_mode = photo ? 5 : 1;
+}
+static void set_speed(int size, int rate) {
+    set.values.resolution = size;
+    set.values.fps = rate;
+    set.values.video_cap_valid = false;
+    set.values.slow_seen = true;
+    oft_settings_reference_pairs(&set.values, OFT_MODE_SLOW);
 }
 
 int main(void) {
@@ -100,10 +109,11 @@ int main(void) {
     screen_init();
     udp.battery_valid = udp.head_sensor_calibrated = true;
     udp.battery = 91;
-    set_mode(false);
+    set_mode("video");
     set.values = (oft_settings_state_t){.resolution = 0x10, .fps = 3, .video_valid = true, .lens_valid = true, .lens = 217,
                                         .photo_valid = true, .photo_aspect = 1, .photo_file_valid = true, .photo_file = 1,
-                                        .ev_valid = true, .ev = OFT_EV_ZERO, .color_valid = true, .timer_valid = true, .gimbal_valid = true, .gimbal_speed_valid = true, .gimbal_speed = 1};
+                                        .ev_valid = true, .ev = OFT_EV_ZERO, .color_valid = true, .timer_valid = true, .gimbal_valid = true, .gimbal_speed_valid = true, .gimbal_speed = 1,
+                                        .panorama_valid = true, .panorama = OFT_PANORAMA_WIDE, .lapse_valid = true, .lapse_every = 20, .lapse_for = 300};
     oft_settings_reference_pairs(&set.values, 1);
     ui_init();
     ui_set_battery(82, false);
@@ -123,7 +133,11 @@ int main(void) {
             }
         } else if (!strcmp(word, "udp")) { udp.state = a; udp.live_enabled = a == OFT_UDP_READY; strcpy(udp.detail, "UDP receive timeout"); }
         else if (!strcmp(word, "wifi")) wifi.state = a;
-        else if (!strcmp(word, "mode")) set_mode(!strcmp(rest, "photo"));
+        else if (!strcmp(word, "mode")) { set_mode(rest); if (!strcmp(rest, "slow")) set_speed(0x10, 7); }
+        else if (!strcmp(word, "speed")) set_speed(a, b);
+        else if (!strcmp(word, "taking")) udp.panorama = udp.shutter_busy = a;
+        else if (!strcmp(word, "slowed")) set.values.slow_seen = true;
+        else if (!strcmp(word, "lapse")) { set.values.lapse_every = a; set.values.lapse_for = b; }
         else if (!strcmp(word, "portrait")) {
             set.values.portrait_valid = true;
             set.values.portrait = a;

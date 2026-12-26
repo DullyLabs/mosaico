@@ -1,12 +1,14 @@
 # DJI Osmo Pocket 3 remote
 
-Turns an ESP-Mosaico into a wireless remote for a DJI Osmo Pocket 3. You see the live picture, aim the camera by joystick or by tilting the Mosaico, tap something to track it, record, take photos and change the camera's settings.
+Turns an ESP-Mosaico into a wireless remote for a DJI Osmo Pocket 3. You see the live picture, aim the camera by joystick or by tilting the Mosaico, tap something to track it, record, take photos and change the camera's settings. It also does slow motion, timelapse and panorama.
 
 | Recording and tracking | Tilting to aim | Camera menu, video |
 |---|---|---|
 | ![Recording and tracking](../pr-assets/dji-osmo-pocket-3-remote/tracking.png) | ![Tilting to aim](../pr-assets/dji-osmo-pocket-3-remote/tilting.png) | ![Camera menu, video](../pr-assets/dji-osmo-pocket-3-remote/menu-video.png) |
 | Camera menu, photo | Settings | Gimbal |
 | ![Camera menu, photo](../pr-assets/dji-osmo-pocket-3-remote/menu-photo.png) | ![Settings](../pr-assets/dji-osmo-pocket-3-remote/settings.png) | ![Gimbal](../pr-assets/dji-osmo-pocket-3-remote/gimbal.png) |
+| Slow motion | Timelapse | Panorama |
+| ![Slow motion](../pr-assets/dji-osmo-pocket-3-remote/menu-slow.png) | ![Timelapse](../pr-assets/dji-osmo-pocket-3-remote/menu-timelapse.png) | ![Panorama](../pr-assets/dji-osmo-pocket-3-remote/menu-panorama.png) |
 
 For switching apps, shared buttons, building, flashing and license, see the [main README](../README.md).
 
@@ -30,7 +32,7 @@ Shared buttons (POWER, holding BOOT for apps, waking with AI) are in the [main R
 
 | Button | Action |
 |---|---|
-| AI (short press) | Starts or stops recording, takes a photo, or starts or stops a run of photos. |
+| AI (short press) | Same as the shutter. |
 | AI (held) | Switches between photo and video, or runs what you picked under Hold AI in Settings. |
 | BOOT (short press) | Opens or closes Settings. |
 
@@ -38,13 +40,13 @@ Shared buttons (POWER, holding BOOT for apps, waking with AI) are in the [main R
 
 | Control | What it does |
 |---|---|
-| Picture | Tap to track what is there, or drag a box around it. The camera does the following; only the box is drawn on the Mosaico. |
+| Picture | Tap to track what is there, or drag a box around it. The camera does the following; only the box is drawn on the Mosaico. Video and photo only. |
 | Green X | Ends tracking. Using the joystick or disconnecting also ends it. |
 | Beside the picture | Center at the bottom left, Turn 180° at the bottom right, and the time left on the card above it. Remote and camera battery sit in the top corners. |
 | Joystick (default) | Put a finger anywhere on the circle and drag; further is faster, and letting go stops. |
 | Tilting (Settings) | Hold a finger on the circle for a second, then tilt the Mosaico to aim. Let go to stop. |
-| Shutter (bottom right) | Starts or stops recording, or takes a photo. With an interval set, starts or stops a run of photos, and shows the interval below. The recording time, or the number of photos taken, is above it. |
-| Microphone (below the shutter) | Mutes or unmutes the camera, except while recording. Video only. |
+| Shutter (bottom right) | Starts or stops a recording or timelapse, or takes a photo or panorama. With an interval set, starts or stops a run of photos, and shows the interval below. The recording time, or the number of photos taken, is above it. |
+| Microphone (below the shutter) | Mutes or unmutes the camera, except while recording. Video and slow motion only. |
 | Three bars (bottom left) | Opens the camera menu. |
 
 Swipe right to go back from any menu or settings page.
@@ -55,18 +57,20 @@ Open with the three-bar button on the live screen. The camera remembers what you
 
 | Control | Mode | Options |
 |---|---|---|
-| Mode | Both | Video, Photo |
-| Zoom | Both (when available) | Slider |
-| Exposure | Both | Slider (-1.0 to +1.0) |
-| Microphone volume | Video (not while recording) | Slider |
+| Mode | All | Icons: video, photo, slow motion, timelapse, panorama |
+| Zoom | Video, photo (when available) | Slider |
+| Exposure | All | Slider (-1.0 to +1.0) |
+| Microphone volume | Video, slow motion (not while recording) | Slider |
 | Size | Video | Resolutions reported by the camera |
 | Frame rate | Video | Frame rates for the chosen size |
-| Color | Video | Normal, HLG, D-Log M |
+| Size, frame rate | Slow motion | 4K at 100 or 120 fps, 2.7K at 120, 1080p at 120 or 240 |
+| Color | Video, slow motion at 4K 120 fps | Normal, HLG, D-Log M |
 | Shape | Photo | 16:9, Square |
 | File | Photo | JPEG, RAW + JPEG |
 | Timer | Photo | Off, 3 s, 5 s, 7 s |
 | Interval | Photo | Off, or every 1 s to 5 min; no limit, or 10 to 1000 photos. Sets the camera's timer to Off, and the timer sets this to Off. Forgotten at restart. |
-| Center, Turn 180° | Both | Centers the camera or turns it around |
+| Shape | Panorama | 180°, 3 by 3 |
+| Center, Turn 180° | All | Centers the camera or turns it around |
 
 ## Settings
 
@@ -83,6 +87,10 @@ Open Settings with BOOT.
 
 ## Limits
 
+- Slow motion, timelapse and panorama: tested only against the pretend camera so far.
+- Slow motion: choose it on the camera's own screen once, with the Mosaico connected. The Mosaico then remembers it, and the icon works.
+- Timelapse: the menu shows the interval and length; change them on the camera.
+- Panorama: steering, Center and Turn 180° wait until it is done.
 - Portrait or landscape: turn the camera's screen or use its own setting; the sizes and zoom follow.
 - FPV mode: changing the gimbal to or from FPV centers the camera, so it cannot be done while recording.
 - Live picture: the picture is soft so that it comes more often; it is for framing. To save the battery it comes about once a second, and faster while you steer or track; the first moving picture takes about a second.

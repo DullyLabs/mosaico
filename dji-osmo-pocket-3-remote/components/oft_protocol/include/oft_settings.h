@@ -6,6 +6,7 @@ typedef enum {
     OFT_SUB_VIDEO_CAP,OFT_SUB_VIDEO,OFT_SUB_LENS,OFT_SUB_FOV,
     OFT_SUB_PHOTO,OFT_SUB_PHOTO_SIZE_CAP,OFT_SUB_PHOTO_FILE_CAP,OFT_SUB_ZOOM_CAP,
     OFT_SUB_EXPOSURE,OFT_SUB_IMAGE,OFT_SUB_PHOTO_TIMER,OFT_SUB_ORIENTATION,
+    OFT_SUB_LAPSE,OFT_SUB_PANORAMA, /* asked for in those modes only */
     OFT_SETTINGS_SUB_COUNT,
     OFT_SET_VIDEO=20,OFT_SET_ZOOM,OFT_SET_MODE,OFT_SET_PHOTO_SIZE,OFT_SET_PHOTO_FILE,
     OFT_GET_PHOTO_SIZE,OFT_GET_PHOTO_FILE,
@@ -14,11 +15,13 @@ typedef enum {
     OFT_SET_TRACK, /* a is x<<16|y and b is w<<16|h of an oft_box_t; 0 and 0 stops */
     OFT_SET_MIC,   /* a is the gain in dB from OFT_MIC_ZERO */
     OFT_SET_MUTE,  /* a is 1 to mute */
-    OFT_GET_TRACK,OFT_GET_MIC
+    OFT_GET_TRACK,OFT_GET_MIC,
+    OFT_SET_PANORAMA /* a is one of the two below */
 } oft_setting_action_t;
 #define OFT_EV_ZERO 0x10
 #define OFT_MIC_ZERO 12
 #define OFT_SETS_MIC(c) ((c)==OFT_SET_MIC||(c)==OFT_SET_MUTE)
+enum {OFT_PANORAMA_WIDE=5,OFT_PANORAMA_GRID=7}; /* 180 degrees, or 3 by 3 */
 enum {OFT_GIMBAL_FOLLOW,OFT_GIMBAL_TILT_LOCKED,OFT_GIMBAL_FPV};
 typedef struct {uint8_t resolution,fps,flags;} oft_video_pair_t;
 /* A place on the picture, in thousandths of it: the middle and the size. */
@@ -33,6 +36,9 @@ typedef struct {
     /* Tracking is found once the camera says so, and box_us is when it last saw the subject. */
     bool tracking,track_found;oft_box_t box;int64_t box_us,track_asked_us,track_stopped_us;
     bool mic_valid,mic_muted;int8_t mic;uint8_t mic_block[27];
+    /* What a timelapse does, in tenths of a second and seconds; 0 s is until stopped. */
+    bool lapse_valid,panorama_valid;uint8_t panorama;uint16_t lapse_every;uint32_t lapse_for;
+    bool slow_seen; /* this camera has shown that OFT_MODE_SLOW is its slow motion */
     unsigned updates,unknown,malformed;
     int64_t video_us,lens_us,photo_us,photo_file_us;
 } oft_settings_state_t;
@@ -56,4 +62,5 @@ size_t oft_settings_build_mic(const oft_settings_state_t *state,oft_setting_acti
 void oft_settings_gimbal(oft_settings_state_t *state,const oft_duml_frame_t *frame);
 bool oft_settings_keepalive(const uint8_t *payload,size_t size);
 bool oft_settings_allowed(const uint8_t *raw,size_t size);
+bool oft_settings_slow_color(const oft_settings_state_t *state);
 bool oft_settings_can_set(const oft_settings_state_t *state,oft_camera_state_t camera,oft_setting_action_t action,unsigned a,unsigned b,int64_t now);

@@ -2,7 +2,8 @@
 """A pretend Pocket 3 for Espressif's emulator: pairs over Bluetooth, hands over its hotspot, then streams as the real one does.
 
 ./fake_pocket.py BLUETOOTH-PORT CLIP.h264... [--one-idr] [--refuse-second] [--lose-two] [--wakes]   needs Google's bumble. The emulator needs the options in OPTIONS, and prints go to stdout.
-A clip is an IDR and the P pictures after it, and SIGUSR1 turns to the next. SIGUSR2 refuses the next request and gives nothing for the one after. --one-idr gives no IDR after the first, as some say the real one does; --refuse-second answers the second request with E1, and --lose-two loses the start of the IDRs for the fourth and fifth, and --wakes names no model until 3 s after it is first heard, then sends a status byte no log has shown."""
+A clip is an IDR and the P pictures after it, and SIGUSR1 turns to the next. SIGUSR2 refuses the next request and gives nothing for the one after. --one-idr gives no IDR after the first, as some say the real one does; --refuse-second answers the second request with E1, and --lose-two loses the start of the IDRs for the fourth and fifth, and --wakes names no model until 3 s after it is first heard, then sends a status byte no log has shown.
+SIGHUP puts it in slow motion, as its owner would on its screen. It prints GUESSED for a mode, size or shutter value that no Pocket 3 capture shows."""
 import asyncio, itertools, re, signal, struct, sys
 from pathlib import Path
 
@@ -42,12 +43,41 @@ class Camera(asyncio.DatagramProtocol):
             self.clips.append((sps + pps, pictures))
         self.session = self.streaming = None
         self.asked, self.failing = [], 0
-        self.mode, self.photos = 1, 0
+        self.photos = 0
         self.box, self.tag, self.tracked = None, bytes(2), 0
+        self.mode, self.recording, self.video, self.panorama = 1, False, b"\x10\3", 5
         self.audio = bytes([0xC0, 4, 0x1D, 5, 0, 0, 0, 0, 16, 0, 0, 0, 0, 1, 1, 1, 50, 0x90, 0, 0, 0, 0, 0x90, 0, 0, 0, 0])      # as a real one with a DJI Mic 2
 
     def next_clip(self): self.clips.append(self.clips.pop(0))
     def fail_twice(self): self.failing = 2
+
+    def enter(self, mode, by=""):
+        self.mode, self.video = mode, b"\x10\7" if mode == 0 else b"\x10\3"
+        print(f"mode {mode}{by}", flush=True)
+
+    def value(self, name):
+        """What it publishes under a name, or nothing: the real one refuses its list of video sizes too."""
+        return {b"cam_video_param_v2": self.video + bytes(6), b"cam_lens_state": bytes(14) + b"\xD9\0", b"cam_expo_param": bytes(6) + b"\x10" + bytes(17), b"cam_image_effect": bytes(8),
+                b"cam_sensor_aspect_ratio": b"\0", b"cam_lapse_param": struct.pack("<BHHI", 0, 20, 5, 300) + bytes(12), b"cam_pano_params": bytes([self.panorama, 3, 0])}.get(name)
+
+    def set_mode(self, command, payload):
+        """Its answer to a mode, a size, a panorama's shape or the shutter."""
+        film, slow = self.mode in (0, 1), self.mode == 0
+        sizes = [bytes.fromhex(size) for size in ("100A000400", "1007000400", "2D07000400", "0A07000400", "0A08000800")] if slow else [bytes([size, rate, 0, 0, 0]) for size in (0x0A, 0x10, 0x2D, 0x69, 0x6A, 0x6B) for rate in range(1, 7)]
+        known = {0xE1: [b"\0", b"\1", b"\2", b"\5", b"\x0C"], 0x18: sizes if film else [], 0x6E: [b"\5", b"\7"] if self.mode == 0x0C else [],
+                 2: [b"\0", b"\1"] if film else [], 1: {2: [b"\0", b"\1"], 5: [b"\1"], 0x0C: [b"\7"]}.get(self.mode, [])}[command]
+        if payload not in known:
+            print(f"GUESSED {command:02X} {payload.hex()} in mode {self.mode}", flush=True)
+            return b"\xDF"
+        if command == 0xE1: self.enter(payload[0])
+        elif command == 0x18: self.video = payload[:2]
+        elif command == 0x6E: self.panorama = payload[0]
+        elif self.mode in (0, 1, 2): self.recording = bool(payload[0])
+        elif self.mode == 5:
+            self.photos += 1
+            print("photo", self.photos, flush=True)
+        if command != 0xE1: print({0x18: "size", 0x6E: "shape", 1: "shutter", 2: "record"}[command], payload.hex(), flush=True)
+        return b"\0"
 
     def connection_made(self, transport): self.transport = transport
 
@@ -95,7 +125,7 @@ class Camera(asyncio.DatagramProtocol):
         while self.session == session:
             self.send(1, struct.pack("<HHHHHHHHHHHHH", 0, self.shown & 0xFFFF, 0, 0, 0, self.told & 0xFFFF, 0, 0, self.heard, self.heard, 0, 0, 0))
             self.tell(4, 0, 4, 5, bytes(gimbal))
-            status[57] = self.mode
+            status[0], status[57] = self.recording << 7, self.mode
             self.tell(1, 0, 2, 0x80, bytes(status))
             if self.box: self.tell(1, 0, 2, 0x89, bytes(5) + self.tag + struct.pack("<4f", self.box[0] + .2, *self.box[1:]))     # it found the subject beside where it was asked
             self.tell(0x0B, 0, 0x0D, 2, bytes(battery))
@@ -126,14 +156,6 @@ class Camera(asyncio.DatagramProtocol):
             self.tell(0x41, 0x80, 9, 0xA8, b"\xE1" if refused else b"\0", number)
             self.idr_due = not refused and not silent and not (self.one_idr and self.streaming)
             self.streaming = self.streaming or asyncio.ensure_future(self.stream())
-        elif (receiver, group, command) == (1, 2, 1):
-            self.photos += 1
-            print("photo", self.photos, flush=True)
-            self.tell(1, 0x80, 2, 1, b"\0", number)
-        elif (receiver, group, command) == (1, 2, 0xE1):
-            self.mode = payload[0]
-            print("mode", self.mode, flush=True)
-            self.tell(1, 0x80, 2, 0xE1, b"\0", number)
         elif (receiver, group, command) == (1, 2, 0x13): self.tell(1, 0x80, 2, 0x13, b"\0\0\1", number)
         elif (receiver, group, command) == (1, 2, 0x17): self.tell(1, 0x80, 2, 0x17, b"\0\1", number)
         elif (receiver, group, command) == (4, 4, 0x50): self.tell(4, 0x80, 4, 0x50, bytes([0, 1, 4, 1, 0, 5, 1, 1]), number)
@@ -149,7 +171,15 @@ class Camera(asyncio.DatagramProtocol):
             self.audio = payload
             print("microphone", struct.unpack_from("b", payload, 19)[0], changed, flush=True)
             self.tell(1, 0x80, 2, 0x9F, b"\0", number)
-        elif (receiver, group, command) == (4, 4, 0x4C): self.tell(4, 0x80, 4, 0x4C, b"\0", number)
+        elif (receiver, group) == (1, 2) and command in (0xE1, 0x18, 0x6E, 1, 2): self.tell(1, 0x80, 2, command, self.set_mode(command, payload), number)
+        elif (receiver, group, command) == (0x28, 0, 0x99):
+            name = payload[15:15 + payload[13]]
+            value = self.value(name)
+            self.tell(0x28, 0x80, 0, 0x99, b"\1" if value is None else b"\0", number)
+            if value is not None: self.tell(0x28, 0, 0, 0x99, struct.pack("<4B7xHH", 2, 6, 0, 0, len(name) + len(value) + 10, len(name)) + name + bytes(6) + struct.pack("<H", len(value)) + value)
+        elif (receiver, group, command) == (4, 4, 0x4C):
+            print("gimbal", payload.hex(), flush=True)
+            self.tell(4, 0x80, 4, 0x4C, b"\0", number)
 
 
 # MARK: - Its Bluetooth
@@ -177,6 +207,7 @@ async def main():
     _, camera = await loop.create_datagram_endpoint(lambda: Camera(clips, "--one-idr" in sys.argv, "--refuse-second" in sys.argv, "--lose-two" in sys.argv), ("127.0.0.1", UDP_PORT))
     loop.add_signal_handler(signal.SIGUSR1, camera.next_clip)
     loop.add_signal_handler(signal.SIGUSR2, camera.fail_twice)
+    loop.add_signal_handler(signal.SIGHUP, camera.enter, 0, " by hand")
     wire = await open_transport(f"tcp-server:127.0.0.1:{sys.argv[1]}")
     remote = Controller("remote", host_source=wire.source, host_sink=wire.sink, link=link, public_address="00:11:22:33:44:55")
     remote.random_address = hci.Address("00:11:22:33:44:55", hci.Address.PUBLIC_DEVICE_ADDRESS)

@@ -40,7 +40,7 @@ static struct {
     int percent, value;                 // what a finger drags a slider to
     lv_obj_t *dragged;
     bool charging, active, framing;
-    int sliders;
+    int sliders, contents;             // what the menu was built for
     // Connecting again by itself, unless told to disconnect.
     bool stay, leaving;
     int tries, next_app;
@@ -68,6 +68,7 @@ static void show_if(lv_obj_t *obj, bool wanted) {
     if (lv_obj_has_flag(obj, LV_OBJ_FLAG_HIDDEN) == wanted) lv_obj_set_flag(obj, LV_OBJ_FLAG_HIDDEN, !wanted);
 }
 static bool photo(void) { return udp.camera.mode == OFT_CAPTURE_PHOTO; }
+static bool films(void) { return oft_capture_films(udp.camera.mode); }
 static bool can_set(void) { return udp.camera.valid && !udp.camera.recording && !run.running && !udp.shutter_busy && !set.busy; }
 
 // MARK: - Tracking
@@ -94,7 +95,9 @@ static void on_picture(lv_event_t *e) {
     lv_point_t p;
     lv_indev_get_point(lv_indev_active(), &p);
     if (code == LV_EVENT_PRESSED) {
-        ui.framing = esp_timer_get_time() - video.last_frame_us < 3000000 && p.x >= area.x1 && p.x <= area.x2 && p.y >= area.y1 && p.y <= area.y2;
+        bool tracks = photo() || udp.camera.mode == OFT_CAPTURE_VIDEO;
+        if (!tracks) say("No tracking in this mode");
+        ui.framing = tracks && esp_timer_get_time() - video.last_frame_us < 3000000 && p.x >= area.x1 && p.x <= area.x2 && p.y >= area.y1 && p.y <= area.y2;
         from = (lv_point_t){p.x - area.x1, p.y - area.y1};
     }
     if (!ui.framing) return;
@@ -149,7 +152,7 @@ static void on_stick(lv_event_t *e) {
     float yaw = 0, pitch = 0, x = 0, y = 0;
     bool down = code == LV_EVENT_PRESSED || code == LV_EVENT_PRESSING;
     if (code == LV_EVENT_PRESSED) stop_tracking(NULL);
-    if (udp.head_mode || (!down && code != LV_EVENT_RELEASED && code != LV_EVENT_PRESS_LOST)) return;
+    if (udp.head_mode || (down && udp.panorama) || (!down && code != LV_EVENT_RELEASED && code != LV_EVENT_PRESS_LOST)) return;
     if (code == LV_EVENT_PRESSING && !ui.active) return;
     if (down) {
         lv_point_t p;
@@ -168,6 +171,22 @@ static void on_stick(lv_event_t *e) {
     }
     steer(yaw, pitch, down);
     lv_obj_align(ui.knob, LV_ALIGN_CENTER, x * (STICK - KNOB) / 2, -y * (STICK - KNOB) / 2);
+}
+
+// MARK: - Modes
+
+// Decision: a row of small icons on top of the menu, so that nobody has to scroll to a mode.
+static const struct { uint8_t mode; const char *icon, *name; } modes[] = {
+    {OFT_MODE_VIDEO, ICON_VIDEO, "Video"}, {OFT_MODE_PHOTO, ICON_PHOTO, "Photo"}, {OFT_MODE_SLOW, ICON_SLOW, "Slow motion"},
+    {OFT_MODE_LAPSE, ICON_LAPSE, "Timelapse"}, {OFT_MODE_PANORAMA, ICON_PANORAMA, "Panorama"},
+};
+enum { MODES = sizeof modes / sizeof *modes };
+
+static void tap_mode(lv_event_t *e) {
+    int i = (intptr_t)lv_event_get_user_data(e), mode = modes[i].mode;
+    if (mode == udp.camera.raw_mode) say(modes[i].name);
+    else if (mode == OFT_MODE_SLOW && !set.values.slow_seen) say("Open slow motion on the camera");
+    else if (oft_udp_setting(OFT_SET_MODE, mode, 0)) say(modes[i].name);
 }
 
 // MARK: - Live
@@ -239,6 +258,7 @@ static void build_live(void) {
     lv_obj_set_style_border_color(ring, TEXT, 0);
     ui.shutter = box(ring, 0, 0, 74, 74, 37, RECORD);
     lv_obj_center(ui.shutter);
+    lv_obj_center(text(ui.shutter, &icons32, TEXT, ""));
     ui.recording = centered(&text30, SIZE - 32 - SHUTTER, 268, SHUTTER + 32);
     ui.mic = icon(SIZE - 16 - (SHUTTER + 52) / 2, 420, 52, ICON_MIC, tap_mic, 0);
     ui.every = centered(&text30, SIZE - 16 - SHUTTER, 429, SHUTTER);
@@ -261,6 +281,7 @@ static const char *news(void) {
 static const char *live_note(void) {
     const char *said = news();
     if (*said) return said;
+    if (udp.panorama) return "Taking the panorama";
     if (udp.head_mode && udp.head_limit_mask) return "As far as it turns";
     if (shown && esp_timer_get_time() - video.last_frame_us > 5000000) return "Old picture";
     return "";
@@ -296,13 +317,13 @@ static void refresh_live(void) {
     const lv_font_t *font = run.running && run.total >= 1000 ? &text24 : &text30;
     if (lv_obj_get_style_text_font(ui.recording, 0) != font) lv_obj_set_style_text_font(ui.recording, font, 0);
     set_text_color(ui.recording, RECORD);
-    for (int i = 0; i < 2; i++) set_enabled(ui.moves[i], !udp.action_busy);
+    for (int i = 0; i < 2; i++) set_enabled(ui.moves[i], !udp.action_busy && !udp.panorama);
     bool muted = set.values.mic_muted;
-    show_if(ui.mic, fresh && !photo() && set.values.mic_valid);
+    show_if(ui.mic, fresh && films() && set.values.mic_valid);
     set_enabled(ui.mic, !recording);
     set_text(lv_obj_get_child(ui.mic, 0), muted ? ICON_MUTED : ICON_MIC);
     set_text_color(lv_obj_get_child(ui.mic, 0), muted ? BAD : TEXT);
-    snprintf(words, sizeof words, !fresh || photo() || !udp.camera.card ? "" : left < 6000 ? "%d\nmin\nleft" : left < 36000 ? "%dh%02d\nleft" : "%dh\nleft", left < 6000 ? left / 60 : left / 3600, left / 60 % 60);
+    snprintf(words, sizeof words, !fresh || !films() || !udp.camera.card ? "" : left < 6000 ? "%d\nmin\nleft" : left < 36000 ? "%dh%02d\nleft" : "%dh\nleft", left < 6000 ? left / 60 : left / 3600, left / 60 % 60);
     set_text(ui.left, words);
     set_text_color(ui.left, left < 300 ? BAD : DIM);
     bool square = recording || run.running;
@@ -311,7 +332,11 @@ static void refresh_live(void) {
         lv_obj_set_size(ui.shutter, size, size);
         lv_obj_set_style_radius(ui.shutter, square ? 8 : 37, 0);
     }
-    set_fill(ui.shutter, fresh && photo() && !run.running ? TEXT : RECORD);
+    bool panorama = udp.camera.mode == OFT_CAPTURE_PANORAMA;
+    set_fill(ui.shutter, fresh && (photo() || panorama) && !run.running ? TEXT : RECORD);
+    lv_obj_t *kind = lv_obj_get_child(ui.shutter, 0);       // which of the modes that share a colour
+    set_text(kind, !fresh || square ? "" : panorama ? ICON_PANORAMA : udp.camera.mode == OFT_CAPTURE_SLOW ? ICON_SLOW : udp.camera.mode == OFT_CAPTURE_LAPSE ? ICON_LAPSE : "");
+    set_text_color(kind, panorama ? lv_color_black() : TEXT);
     set_enabled(lv_obj_get_parent(ui.shutter), run.running || (fresh && !udp.shutter_busy));
     set_text(ui.every, fresh && photo() && run.every_s && !run.running ? period(run.every_s) : "");
 
@@ -337,7 +362,8 @@ static void refresh_live(void) {
     set_fill(ui.stick, udp.head_tracking ? ON : CARD);
     lv_area_t area;
     lv_obj_get_coords(ui.stick, &area);
-    touch_tilt_area(&area, udp.head_mode && !udp.action_busy);
+    touch_tilt_area(&area, udp.head_mode && !udp.action_busy && !udp.panorama);
+    if (udp.panorama && ui.active) let_go();
 }
 
 // MARK: - Menu
@@ -364,7 +390,6 @@ static int widest_zoom(void) {
     return NO_ZOOM * (int)oft_settings_zoom_max(udp.camera.raw_mode, size) / 100;
 }
 
-static void tap_mode(lv_event_t *e) { oft_udp_setting(OFT_SET_MODE, (intptr_t)lv_event_get_user_data(e), 0); }
 static void tap_open(lv_event_t *e) { show((page_t)(intptr_t)lv_event_get_user_data(e)); }
 
 // The place of the finger on a slider from `low` to `high`, or -1 when it is not dragging it.
@@ -422,13 +447,25 @@ static lv_obj_t *cell(int slot, int x, int y, int w, int h, const char *name, lv
 // MARK: - What the camera can be set to
 
 // Decision: no warmth or focus here; they are always on auto and continuous.
-typedef enum { SIZE_OF, RATE, COLOR, SHAPE, FILE_TYPE, TIMER, INTERVAL } choice_t;
-static const char *const choice_names[] = {"Size", "Frame rate", "Color", "Shape", "File", "Timer", "Interval"};
-static const choice_t choices[2][4] = {{SIZE_OF, RATE, COLOR}, {SHAPE, FILE_TYPE, TIMER, INTERVAL}};
+typedef enum { SIZE_OF, RATE, COLOR, SHAPE, FILE_TYPE, TIMER, INTERVAL, PANORAMA } choice_t;
+static const char *const choice_names[] = {"Size", "Frame rate", "Color", "Shape", "File", "Timer", "Interval", "Shape"};
+
+// Those of the mode it is in, and how many.
+static int choices(const choice_t **list) {
+    static const choice_t film[] = {SIZE_OF, RATE, COLOR}, still[] = {SHAPE, FILE_TYPE, TIMER, INTERVAL}, wide[] = {PANORAMA};
+    switch (udp.camera.mode) {
+    case OFT_CAPTURE_PHOTO: *list = still; return 4;
+    case OFT_CAPTURE_PANORAMA: *list = wide; return 1;
+    case OFT_CAPTURE_LAPSE: *list = NULL; return 0;
+    case OFT_CAPTURE_SLOW: *list = film; return oft_settings_slow_color(&set.values) ? 3 : 2;
+    default: *list = film; return 3;
+    }
+}
 
 static void tap_choice(lv_event_t *e) { ui.choosing = (intptr_t)lv_event_get_user_data(e); show(CHOICES); }
 
 static const char *shape_name(int aspect) { return aspect == 1 ? "16:9" : "Square"; }
+static const char *panorama_name(int shape) { return shape == OFT_PANORAMA_WIDE ? "180°" : "3 by 3"; }
 static const char *file_name(int file) { return file == 1 ? "JPEG" : "RAW + JPEG"; }
 static const char *color_name(int color) { return color == 0x3d ? "D-Log M" : color == 0x3c ? "HLG" : "Normal"; }
 static const char *const gimbal_names[] = {"Follow", "Tilt lock", "FPV"}, *const speed_names[] = {"Fast", "Normal", "Slow"};
@@ -456,6 +493,7 @@ static const char *chosen(choice_t choice) {
     case COLOR: return s->color_valid ? color_name(s->color) : "";
     case SHAPE: return s->photo_valid ? shape_name(s->photo_aspect) : "";
     case FILE_TYPE: return s->photo_file_valid ? file_name(s->photo_file) : "";
+    case PANORAMA: return s->panorama_valid ? panorama_name(s->panorama) : "";
     case TIMER: return !s->timer_valid ? "" : s->timer ? number("%d s", s->timer) : "Off";
     case INTERVAL: return interval_name();
     }
@@ -463,7 +501,7 @@ static const char *chosen(choice_t choice) {
 }
 static bool choosable(choice_t choice) {
     const oft_settings_state_t *s = &set.values;
-    return can_set() && (choice == SIZE_OF || choice == RATE ? s->video_valid && s->pair_count : choice == SHAPE ? s->photo_valid : choice == FILE_TYPE ? s->photo_file_valid : true);
+    return can_set() && (choice == SIZE_OF || choice == RATE ? s->video_valid && s->pair_count : choice == SHAPE ? s->photo_valid : choice == FILE_TYPE ? s->photo_file_valid : choice == PANORAMA ? s->panorama_valid : true);
 }
 
 static void tap_offer(lv_event_t *e) {
@@ -536,47 +574,67 @@ static void build_choices(void) {
     case SIZE_OF:
         for (int i = 0; i < s->pair_count; i++) {
             int size = s->pairs[i].resolution, rate = s->fps;
-            for (int j = 6; j && !oft_settings_video_pair(s, size, rate); j--) rate = j;
+            for (int j = 7; j && !oft_settings_video_pair(s, size, rate); j--) rate = j;
             if (oft_settings_video_pair(s, size, rate)) offer(oft_settings_resolution(size), s->resolution == size, OFT_SET_VIDEO, size, rate);
         }
         break;
     case RATE:
-        for (int i = 1; i <= 6; i++) if (oft_settings_video_pair(s, s->resolution, i)) offer(number("%d fps", oft_settings_fps(i)), s->fps == i, OFT_SET_VIDEO, s->resolution, i);
+        for (int i = 1; i <= 10; i++) if (oft_settings_video_pair(s, s->resolution, i)) offer(number("%d fps", oft_settings_fps(i)), s->fps == i, OFT_SET_VIDEO, s->resolution, i);
         break;
     case COLOR: for (int i = 0; i < 3; i++) offer(color_name(colors[i]), s->color_valid && s->color == colors[i], OFT_SET_COLOR, colors[i], 0); break;
     // 3 is square, in the camera's own numbers.
     case SHAPE: for (int i = 1; i <= 3; i += 2) offer(shape_name(i), s->photo_aspect == i, OFT_SET_PHOTO_SIZE, s->photo_size, i); break;
     case FILE_TYPE: for (int i = 1; i <= 2; i++) offer(file_name(i), s->photo_file == i, OFT_SET_PHOTO_FILE, i, 0); break;
     case INTERVAL: build_interval(); break;
+    case PANORAMA: for (int i = OFT_PANORAMA_WIDE; i <= OFT_PANORAMA_GRID; i += 2) offer(panorama_name(i), s->panorama_valid && s->panorama == i, OFT_SET_PANORAMA, i, 0); break;
     case TIMER: for (int i = 0; i < 4; i++) offer(i ? number("%d s", seconds[i]) : "Off", s->timer_valid && s->timer == seconds[i], OFT_SET_TIMER, seconds[i], 0); break;
     }
 }
 
-enum { ZOOM_SLOT, EXPOSURE_SLOT, MODE_SLOT, MIC_SLOT = MODE_SLOT + 2 };
-static lv_obj_t *menu_values[4], *menu_cells[6];
-static bool menu_photo;
+enum { ZOOM_SLOT, EXPOSURE_SLOT, MIC_SLOT, MODE_SLOT };
+static lv_obj_t *menu_values[4], *menu_cells[6], *lapse;
 
 // Which sliders the camera has now.
 typedef enum { ZOOMS = 1, HEARS = 2 } sliders_t;
-static int sliders(void) { return (widest_zoom() > NO_ZOOM && set.values.lens_valid ? ZOOMS : 0) | (!photo() && set.values.mic_valid ? HEARS : 0); }
+static int sliders(void) { return (widest_zoom() > NO_ZOOM && set.values.lens_valid ? ZOOMS : 0) | (films() && set.values.mic_valid ? HEARS : 0); }
+// All that decides what is on the menu.
+static int contents(void) {
+    const choice_t *list;
+    return sliders() | choices(&list) << 2 | udp.camera.mode << 5;
+}
+
+// Read only: the survey could not name every byte of the command that changes it.
+static void refresh_lapse(void) {
+    const oft_settings_state_t *s = &set.values;
+    char words[96] = "", until[24] = "until you stop it";
+    unsigned minutes = s->lapse_for / 60;
+    if (minutes && minutes <= 24 * 60) snprintf(until, sizeof until, minutes < 60 ? "for %u min" : "for %u h", minutes < 60 ? minutes : minutes / 60);
+    char every[8];
+    snprintf(every, sizeof every, s->lapse_every % 10 ? "%d.%d" : "%d", s->lapse_every / 10, s->lapse_every % 10);
+    if (s->lapse_valid) snprintf(words, sizeof words, "A picture every %s s, %s\nChange it on the camera", every, until);
+    set_text(lapse, words);
+}
 
 static void build_menu(void) {
     header("");
-    cell(MODE_SLOT, 108, 10, 178, 76, "Video", tap_mode, 1);
-    cell(MODE_SLOT + 1, 294, 10, 178, 76, "Photo", tap_mode, 5);
+    for (int i = 0; i < MODES; i++) {
+        ui.cards[MODE_SLOT + i] = button(ui.screen, 108 + i * 74, 10, 68, 76, 32, CARD, tap_mode, i);
+        lv_obj_center(ui.texts[MODE_SLOT + i] = text(ui.cards[MODE_SLOT + i], &icons32, TEXT, modes[i].icon));
+    }
     int y = TOP;
+    ui.contents = contents();
     ui.sliders = sliders();
     if (ui.sliders & ZOOMS) { slider(ZOOM_SLOT, y, 60, drag_zoom); y += 68; }
     slider(EXPOSURE_SLOT, y, 60, drag_exposure);
     y += 68;
     if (ui.sliders & HEARS) { slider(MIC_SLOT, y, 60, drag_mic); y += 68; }
-    menu_photo = photo();
-    int rows = menu_photo ? 3 : 2, h = (SIZE - EDGE - y - 8 * (rows - 1)) / rows;
-    for (int i = 0; i < 3 + menu_photo; i++) {
-        choice_t choice = choices[menu_photo][i];
-        menu_cells[i] = button(ui.screen, EDGE + (menu_photo ? i % 2 * 236 : i * 157), y + (menu_photo ? i / 2 * (h + 8) : 0),
-                               menu_photo ? 228 : 150, h, LV_MIN(h / 2, 32), CARD, tap_choice, choice);
-        lv_obj_align(text(menu_cells[i], &text24, DIM, choice_names[choice]), LV_ALIGN_CENTER, 0, -15);
+    const choice_t *list;
+    int count = choices(&list), across = count == 4 ? 2 : count, rows = count == 4 ? 3 : 2, h = (SIZE - EDGE - y - 8 * (rows - 1)) / rows;
+    lapse = centered(&text24, EDGE, y + h / 2 - 30, WIDE);
+    for (int i = 0; i < count; i++) {
+        int w = across == 3 ? 150 : (WIDE - 8 * (across - 1)) / across;
+        menu_cells[i] = button(ui.screen, EDGE + i % across * (w + (across == 3 ? 7 : 8)), y + i / across * (h + 8), w, h, LV_MIN(h / 2, 32), CARD, tap_choice, list[i]);
+        lv_obj_align(text(menu_cells[i], &text24, DIM, choice_names[list[i]]), LV_ALIGN_CENTER, 0, -15);
         lv_obj_align(menu_values[i] = text(menu_cells[i], &text24, TEXT, ""), LV_ALIGN_CENTER, 0, 15);
     }
     for (int i = 0; i < 2; i++) {
@@ -588,10 +646,11 @@ static void build_menu(void) {
 
 static void refresh_menu(void) {
     const oft_settings_state_t *s = &set.values;
-    if (!ui.dragged && (ui.sliders != sliders() || menu_photo != photo())) { show(MENU); return; }
+    if (!ui.dragged && ui.contents != contents()) { show(MENU); return; }
     bool can = can_set();
-    for (int i = 0; i < 2; i++) {
-        set_fill(ui.cards[MODE_SLOT + i], udp.camera.valid && photo() == i ? ON : CARD);
+    for (int i = 0; i < MODES; i++) {
+        set_fill(ui.cards[MODE_SLOT + i], udp.camera.valid && udp.camera.raw_mode == modes[i].mode ? ON : CARD);
+        set_text_color(ui.texts[MODE_SLOT + i], modes[i].mode == OFT_MODE_SLOW && !s->slow_seen ? DIM : TEXT);
         set_enabled(ui.cards[MODE_SLOT + i], can);
     }
     char words[32];
@@ -613,11 +672,14 @@ static void refresh_menu(void) {
         fill(MIC_SLOT, gain, -OFT_MIC_ZERO, OFT_MIC_ZERO);
         set_enabled(ui.cards[MIC_SLOT], !udp.camera.recording);
     }
-    for (int i = 0; i < 3 + menu_photo; i++) {
-        set_text(menu_values[i], chosen(choices[menu_photo][i]));
-        set_enabled(menu_cells[i], choosable(choices[menu_photo][i]));
+    const choice_t *list;
+    int count = ui.contents >> 2 & 7;        // what was built, as a finger on a slider keeps the old menu
+    if (ui.contents == contents()) for (choices(&list); count--;) {
+        set_text(menu_values[count], chosen(list[count]));
+        set_enabled(menu_cells[count], choosable(list[count]));
     }
-    for (int i = 0; i < 2; i++) set_enabled(menu_cells[4 + i], !udp.action_busy);
+    if (udp.camera.mode == OFT_CAPTURE_LAPSE) refresh_lapse();
+    for (int i = 0; i < 2; i++) set_enabled(menu_cells[4 + i], !udp.action_busy && !udp.panorama);
     refresh_note(news());
 }
 

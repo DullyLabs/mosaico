@@ -15,6 +15,30 @@ static void test_camera_mode_and_stale_state(void)
     p[57]=0x17;oft_capture_status(&f,100,&s);TEST_ASSERT_EQUAL(OFT_SHUTTER_NONE,oft_capture_select(s,100));
     f.payload_size=57;TEST_ASSERT_FALSE(oft_capture_status(&f,100,&s));
 }
+static void test_shutter_in_each_mode(void)
+{
+    static const struct {uint8_t raw;oft_shutter_action_t idle,recording;oft_p3_command_t command;uint8_t id,value;} modes[]={
+        {OFT_MODE_VIDEO,OFT_SHUTTER_START,OFT_SHUTTER_STOP,OFT_P3_RECORD_START,2,1},{OFT_MODE_SLOW,OFT_SHUTTER_START,OFT_SHUTTER_STOP,OFT_P3_RECORD_START,2,1},
+        {OFT_MODE_LAPSE,OFT_SHUTTER_LAPSE_START,OFT_SHUTTER_LAPSE_STOP,OFT_P3_LAPSE_START,1,1},
+        {OFT_MODE_PHOTO,OFT_SHUTTER_PHOTO,OFT_SHUTTER_NONE,OFT_P3_PHOTO,1,1},{OFT_MODE_PANORAMA,OFT_SHUTTER_PANORAMA,OFT_SHUTTER_NONE,OFT_P3_PANORAMA,1,7}};
+    for(unsigned i=0;i<sizeof(modes)/sizeof(*modes);i++){
+        uint8_t p[58]={0},raw[32];p[57]=modes[i].raw;oft_camera_state_t s;
+        oft_duml_frame_t f={.sender=1,.receiver=2,.cmd_set=2,.cmd_id=0x80,.payload=p,.payload_size=58},sent;
+        oft_capture_status(&f,100,&s);TEST_ASSERT_EQUAL(modes[i].idle,oft_capture_select(s,100));
+        TEST_ASSERT_EQUAL(modes[i].command,OFT_P3_PHOTO+(modes[i].idle-OFT_SHUTTER_PHOTO)); /* as oft_udp.c picks it */
+        size_t n=oft_p3_build(modes[i].command,7,0,0,raw,sizeof(raw));TEST_ASSERT_TRUE(oft_p3_allowed(raw,n,false,true));TEST_ASSERT_TRUE(oft_duml_decode(raw,n,&sent));
+        TEST_ASSERT_EQUAL_UINT8(modes[i].id,sent.cmd_id);TEST_ASSERT_EQUAL_UINT(1,sent.payload_size);TEST_ASSERT_EQUAL_UINT8(modes[i].value,sent.payload[0]);
+        p[0]=0x80;oft_capture_status(&f,100,&s);TEST_ASSERT_EQUAL(modes[i].recording,oft_capture_select(s,100));
+    }
+    TEST_ASSERT_EQUAL(OFT_P3_LAPSE_STOP,OFT_P3_PHOTO+(OFT_SHUTTER_LAPSE_STOP-OFT_SHUTTER_PHOTO));
+    /* A timelapse answers as a photo does, is done once it records, and may take its time. */
+    uint8_t ok=0;oft_shutter_tx_t t;oft_duml_frame_t f={.sender=1,.receiver=2,.cmd_set=2,.cmd_id=1,.flags=0x80,.sequence=9,.payload=&ok,.payload_size=1};
+    oft_camera_state_t s={.mode=OFT_CAPTURE_LAPSE,.valid=true,.updated_us=6000000};
+    oft_shutter_begin(&t,OFT_SHUTTER_LAPSE_START,9,100);TEST_ASSERT_TRUE(oft_shutter_reply(&t,&f));TEST_ASSERT_TRUE(t.pending);
+    oft_shutter_observe(&t,s,6000000);TEST_ASSERT_TRUE(t.pending);s.recording=true;oft_shutter_observe(&t,s,6000000);TEST_ASSERT_EQUAL(1,t.result);
+    oft_shutter_begin(&t,OFT_SHUTTER_LAPSE_START,9,100);oft_shutter_observe(&t,s,4000100);TEST_ASSERT_EQUAL(-1,t.result); /* never answered */
+    oft_shutter_begin(&t,OFT_SHUTTER_PANORAMA,9,100);TEST_ASSERT_TRUE(oft_shutter_reply(&t,&f));TEST_ASSERT_FALSE(t.pending);TEST_ASSERT_EQUAL(1,t.result);
+}
 static void test_button_click_hold_and_bounce(void)
 {
     oft_button_filter_t b={.blocked=true};
@@ -46,4 +70,4 @@ static void test_shutter_reply_timeout_and_policy(void)
     TEST_ASSERT_FALSE(oft_p3_allowed(raw,n,true,true));TEST_ASSERT_FALSE(oft_p3_allowed(raw,n,false,false));
 }
 void oft_capture_selftests(void)
-{RUN_TEST(test_camera_mode_and_stale_state);RUN_TEST(test_button_click_hold_and_bounce);RUN_TEST(test_shutter_reply_timeout_and_policy);}
+{RUN_TEST(test_camera_mode_and_stale_state);RUN_TEST(test_shutter_in_each_mode);RUN_TEST(test_button_click_hold_and_bounce);RUN_TEST(test_shutter_reply_timeout_and_policy);}

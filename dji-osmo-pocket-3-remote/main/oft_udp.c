@@ -7,6 +7,7 @@
 #include "oft_motion.h"
 #include "oft_video.h"
 #include "oft_video_policy.h"
+#include "ui.h"
 #include "esp_heap_caps.h"
 #include "oft_head_target.h"
 #include "oft_head_servo.h"
@@ -33,7 +34,7 @@ static atomic_int action_request=-1,mode_request=-1;
 static atomic_llong shutter_request;
 static oft_shutter_action_t shutter_request_action;
 static oft_shutter_tx_t shutter;
-static int64_t shutter_cooldown;
+static int64_t shutter_cooldown,panorama_at;
 static bool shutter_write_authorized;
 static oft_interval_t interval;
 static bool run_photo;
@@ -41,7 +42,7 @@ static int run_result;
 static oft_settings_snapshot_t settings;
 static struct {oft_setting_action_t action;unsigned a,b;int64_t at;} setting_request;
 static struct {bool active,acknowledged,queried;oft_setting_action_t action;unsigned a,b;uint16_t sequence,verify_sequence;int64_t at;} setting_tx;
-static unsigned subscription_cursor,rejected_subscriptions;
+static unsigned subscription_cursor,rejected_subscriptions;static bool own_due;
 static int64_t subscription_due,setting_send_due,poll_due,untrack_due;static unsigned polls,untracks;static atomic_bool untrack;
 static uint16_t subscription_sequences[OFT_SETTINGS_SUB_COUNT];
 static bool keyframe_pending;
@@ -95,7 +96,7 @@ bool oft_udp_shutter(int64_t at)
     portENTER_CRITICAL(&mux);
     oft_shutter_action_t action=oft_capture_select(view.camera,at);
     if(oft_interval_press(&interval,at,view.state==OFT_UDP_READY&&action==OFT_SHUTTER_PHOTO)){portEXIT_CRITICAL(&mux);return true;}
-    bool accepted=view.state==OFT_UDP_READY&&!view.shutter_busy&&(!view.settings_busy||action==OFT_SHUTTER_STOP)&&action!=OFT_SHUTTER_NONE&&!atomic_load(&shutter_request);
+    bool accepted=view.state==OFT_UDP_READY&&!view.shutter_busy&&(!view.settings_busy||oft_shutter_stops(action))&&action!=OFT_SHUTTER_NONE&&!atomic_load(&shutter_request);
     if(accepted){shutter_request_action=action;atomic_store(&shutter_request,(long long)at);}
     else {strlcpy(view.shutter_detail,"Not ready yet",sizeof(view.shutter_detail));view.shutter_news++;}
     portEXIT_CRITICAL(&mux);return accepted;
@@ -134,7 +135,7 @@ void oft_udp_head_hold(bool held,bool new_press)
 bool oft_udp_action(bool flip)
 {
     oft_udp_snapshot_t s;oft_udp_snapshot(&s);
-    if(!s.live_enabled||s.state!=OFT_UDP_READY||s.action_busy)return false;
+    if(!s.live_enabled||s.state!=OFT_UDP_READY||s.action_busy||s.panorama)return false;
     int expected=-1;return atomic_compare_exchange_strong(&action_request,&expected,flip?1:0);
 }
 static void state(oft_udp_state_t s,const char *detail)
@@ -297,10 +298,10 @@ static void settings_tick(int64_t now)
     if(untracks&&now>=untrack_due){untracks--;untrack_due=now+200000;setting_send(OFT_SET_TRACK,0,0,NULL);} /* one could get lost */
     if(now>=poll_due){ /* both can change on the camera itself */
         poll_due=now+1000000;setting_send(OFT_GET_TRACK,0,0,NULL);
-        if(!setting_tx.active&&view.camera.mode==OFT_CAPTURE_VIDEO&&!(polls++%5))setting_send(OFT_GET_MIC,0,0,NULL);
+        if(!setting_tx.active&&oft_capture_films(view.camera.mode)&&!(polls++%5))setting_send(OFT_GET_MIC,0,0,NULL);
     }
-    if(atomic_exchange(&settings_refresh,false)){subscription_cursor=0;subscription_due=now;}
-    if((rejected_subscriptions&(1u<<OFT_SUB_VIDEO_CAP))&&view.camera.raw_mode==1){
+    if(atomic_exchange(&settings_refresh,false)){subscription_cursor=0;subscription_due=now;own_due=true;}
+    if((rejected_subscriptions&(1u<<OFT_SUB_VIDEO_CAP))&&oft_capture_films(view.camera.mode)){
         portENTER_CRITICAL(&mux);oft_settings_reference_pairs(&settings.values,view.camera.raw_mode);portEXIT_CRITICAL(&mux);
     }
     if(setting_tx.active){
@@ -323,6 +324,12 @@ static void settings_tick(int64_t now)
         if(!setting_start(request.action,request.a,request.b,now))setting_complete(false,"Not sent");
         return;
     }
+    unsigned own=view.camera.mode==OFT_CAPTURE_LAPSE?OFT_SUB_LAPSE:view.camera.mode==OFT_CAPTURE_PANORAMA?OFT_SUB_PANORAMA:OFT_SETTINGS_SUB_COUNT;
+    if(own_due&&now>=subscription_due){
+        own_due=false;
+        if(own<OFT_SETTINGS_SUB_COUNT){subscription_due=now+250000;setting_send(own,0,0,NULL);return;}
+    }
+    while(subscription_cursor==OFT_SUB_LAPSE||subscription_cursor==OFT_SUB_PANORAMA)subscription_cursor++;
     if(subscription_cursor<OFT_SETTINGS_SUB_COUNT+2&&now>=subscription_due){
         if(subscription_cursor>=OFT_SETTINGS_SUB_COUNT&&view.camera.mode!=OFT_CAPTURE_PHOTO){subscription_cursor=OFT_SETTINGS_SUB_COUNT+2;return;}
         unsigned index=subscription_cursor++;subscription_due=now+250000;
@@ -333,15 +340,15 @@ static void settings_tick(int64_t now)
 }
 static bool send_shutter(oft_shutter_action_t action,int64_t now)
 {
-    oft_p3_command_t cmd=action==OFT_SHUTTER_PHOTO?OFT_P3_PHOTO:action==OFT_SHUTTER_START?OFT_P3_RECORD_START:OFT_P3_RECORD_STOP;
+    oft_p3_command_t cmd=OFT_P3_PHOTO+(action-OFT_SHUTTER_PHOTO);
     uint16_t seq;shutter_write_authorized=true;bool sent=profile(cmd,0,0,&seq);shutter_write_authorized=false;
-    if(sent){oft_shutter_begin(&shutter,action,seq,now);shutter_cooldown=now+750000;run_photo=false;}
+    if(sent){oft_shutter_begin(&shutter,action,seq,now);shutter_cooldown=now+750000;run_photo=false;if(action==OFT_SHUTTER_PANORAMA)panorama_at=now;}
     return sent;
 }
 static void interval_tick(int64_t now)
 {
     portENTER_CRITICAL(&mux);
-    if(view.camera.mode==OFT_CAPTURE_VIDEO)oft_interval_stop(&interval);
+    if(view.camera.mode!=OFT_CAPTURE_PHOTO&&view.camera.mode!=OFT_CAPTURE_UNKNOWN)oft_interval_stop(&interval);
     bool running=interval.running;
     bool take=oft_interval_step(&interval,now,view.state==OFT_UDP_READY&&!settings.busy&&!shutter.pending&&now>=shutter_cooldown&&
         oft_capture_select(view.camera,now)==OFT_SHUTTER_PHOTO,run_result);
@@ -393,7 +400,7 @@ static void frame_received(const oft_duml_frame_t *f,void *unused)
         if(mode_changed){
             portENTER_CRITICAL(&mux);
             settings.values.video_cap_valid=settings.values.video_valid=settings.values.lens_valid=false;
-            settings.values.photo_valid=settings.values.photo_file_valid=false;
+            settings.values.photo_valid=settings.values.photo_file_valid=settings.values.lapse_valid=settings.values.panorama_valid=false;
             settings.values.photo_size_count=settings.values.photo_file_count=0;
             portEXIT_CRITICAL(&mux);
             atomic_store(&settings_refresh,true);
@@ -402,6 +409,10 @@ static void frame_received(const oft_duml_frame_t *f,void *unused)
     }
     oft_shutter_reply(&shutter,f);
     settings_received(f,now);
+    /* Only slow motion has these rates, so its number is certain. */
+    if(!settings.values.slow_seen&&view.camera.raw_mode==OFT_MODE_SLOW&&view.camera.valid&&settings.values.video_valid&&settings.values.fps>6){
+        portENTER_CRITICAL(&mux);settings.values.slow_seen=true;portEXIT_CRITICAL(&mux);remember("slow_seen",1);
+    }
     portENTER_CRITICAL(&mux);oft_settings_gimbal(&settings.values,f);portEXIT_CRITICAL(&mux);
     uint8_t battery;int16_t candidates[3];float camera_yaw,camera_pitch;
     if(oft_p3_head_feedback(f,&camera_yaw,&camera_pitch)){
@@ -460,10 +471,11 @@ static void frame_received(const oft_duml_frame_t *f,void *unused)
 }
 static void open_session(const char *ip)
 {
-    portENTER_CRITICAL(&mux);memset(&settings,0,sizeof(settings));setting_request.at=0;portEXIT_CRITICAL(&mux);
-    memset(&setting_tx,0,sizeof(setting_tx));subscription_cursor=0;subscription_due=0;setting_send_due=poll_due=0;polls=untracks=0;atomic_store(&untrack,false);rejected_subscriptions=0;
+    bool slow=recall("slow_seen",0);
+    portENTER_CRITICAL(&mux);memset(&settings,0,sizeof(settings));settings.values.slow_seen=slow;setting_request.at=0;portEXIT_CRITICAL(&mux);
+    memset(&setting_tx,0,sizeof(setting_tx));subscription_cursor=0;subscription_due=0;own_due=true;setting_send_due=poll_due=0;polls=untracks=0;atomic_store(&untrack,false);rejected_subscriptions=0;
     memset(subscription_sequences,0,sizeof(subscription_sequences));atomic_store(&settings_refresh,false);
-    shutter=(oft_shutter_tx_t){0};shutter_cooldown=0;atomic_store(&shutter_request,0);
+    shutter=(oft_shutter_tx_t){0};shutter_cooldown=panorama_at=0;atomic_store(&shutter_request,0);
     memset(&wire,0,sizeof(wire));memset(&parser,0,sizeof(parser));oft_control_init(&control);
     portENTER_CRITICAL(&mux);
     control.blocked_gesture=latest_input.gesture;control.have_blocked_gesture=true;
@@ -632,7 +644,7 @@ static void manager(void *unused)
             portENTER_CRITICAL(&mux);long long press=atomic_exchange(&shutter_request,0);oft_shutter_action_t pressed_action=shutter_request_action;portEXIT_CRITICAL(&mux);
             if(press&&view.state==OFT_UDP_READY&&!shutter.pending&&now>=shutter_cooldown&&now>=press&&now-press<500000){
                 oft_shutter_action_t action=oft_capture_select(view.camera,now);
-                if(action!=OFT_SHUTTER_NONE&&action==pressed_action&&(!settings.busy||action==OFT_SHUTTER_STOP)){
+                if(action!=OFT_SHUTTER_NONE&&action==pressed_action&&(!settings.busy||oft_shutter_stops(action))){
                     bool sent=send_shutter(action,now);
                     portENTER_CRITICAL(&mux);strlcpy(view.shutter_detail,sent?"":"Not sent",sizeof(view.shutter_detail));view.shutter_news++;portEXIT_CRITICAL(&mux);
                 }
@@ -640,6 +652,7 @@ static void manager(void *unused)
             oft_shutter_observe(&shutter,view.camera,now);
             if(shutter.result){
                 int result=shutter.result;shutter.result=0;
+                if(result<0)panorama_at=0;
                 const char *detail=result==-1?"No answer: check the Pocket 3":result<0?"The Pocket 3 refused":shutter.action!=OFT_SHUTTER_PHOTO?"":settings.values.timer?"Photo timer started":"Photo taken";
                 if(run_photo){run_result=result<0?-1:1;detail="";run_photo=false;}
                 portENTER_CRITICAL(&mux);strlcpy(view.shutter_detail,detail,sizeof(view.shutter_detail));view.shutter_news++;portEXIT_CRITICAL(&mux);
@@ -678,7 +691,10 @@ static void manager(void *unused)
         int64_t now=esp_timer_get_time();
         settings_tick(now);
         portENTER_CRITICAL(&mux);
-        view.shutter_busy=shutter.pending||now<shutter_cooldown;
+        /* 5 s, and longer while the camera says it is taking pictures. Those bits are known from a Nano, so they never hold it for over a minute. */
+        view.panorama=panorama_at&&view.camera.mode==OFT_CAPTURE_PANORAMA&&now-panorama_at<((view.camera.flags&0x38)?60000000:5000000);
+        if(!view.panorama&&!shutter.pending)panorama_at=0;
+        view.shutter_busy=shutter.pending||now<shutter_cooldown||view.panorama;
         view.action_busy=action_pending||yaw_anchor.pending||now<action_cooldown;
         portEXIT_CRITICAL(&mux);
         if(sock>=0){

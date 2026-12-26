@@ -7,10 +7,14 @@
  */
 static const char *keys[]={"camcap_video_format","cam_video_param_v2","cam_lens_state","cam_fov",
     "cam_photo_param_new","camcap_photo_size","camcap_photo_storage_format","camcap_zoom",
-    "cam_expo_param","cam_image_effect","cam_photo_param","cam_sensor_aspect_ratio"};
+    "cam_expo_param","cam_image_effect","cam_photo_param","cam_sensor_aspect_ratio","cam_lapse_param","cam_pano_params"};
 static unsigned le16(const uint8_t *p){return p[0]|((unsigned)p[1]<<8);}
 const char *oft_settings_key(unsigned k){return k<OFT_SETTINGS_SUB_COUNT?keys[k]:NULL;}
 unsigned oft_settings_fps(unsigned c){static const unsigned rates[]={0,24,25,30,48,50,60,120,240,0,100};return c<sizeof(rates)/sizeof(rates[0])?rates[c]:0;}
+/* Slow motion's sizes and rates in the survey of a Pocket 3, each with its own trailer in 02/18. */
+static const oft_video_pair_t slow[]={{0x10,7,0},{0x10,10,0},{0x2d,7,0},{0x0a,7,0},{0x0a,8,0}};
+enum {SLOW=sizeof(slow)/sizeof(*slow)};
+static bool slow_pair(unsigned res,unsigned fps){for(unsigned i=0;i<SLOW;i++)if(slow[i].resolution==res&&slow[i].fps==fps)return true;return false;}
 const char *oft_settings_resolution(unsigned c)
 {
     switch(c){case 0x0a:return "1080p";case 0x10:return "4K";case 0x2d:return "2.7K";
@@ -76,13 +80,15 @@ bool oft_settings_observe(oft_settings_state_t *s,const oft_duml_frame_t *f,int6
     case OFT_SUB_IMAGE:if(n>=6){s->color=p[2];s->color_valid=ok=true;}break;
     case OFT_SUB_PHOTO_TIMER:if(n>=8&&p[7]<=7){s->timer=p[7];s->timer_valid=ok=true;}break;
     case OFT_SUB_ORIENTATION:if(n>=1&&p[0]<=1){s->portrait=p[0];s->portrait_valid=ok=true;}break;
+    case OFT_SUB_LAPSE:if(n>=9){s->lapse_every=le16(p+1);s->lapse_for=le16(p+5)|(uint32_t)le16(p+7)<<16;s->lapse_valid=ok=true;}break;
+    case OFT_SUB_PANORAMA:if(n>=1&&(p[0]==OFT_PANORAMA_WIDE||p[0]==OFT_PANORAMA_GRID)){s->panorama=p[0];s->panorama_valid=ok=true;}break;
     default:s->unknown++;return true;
     }
     s->updates++;if(!ok)s->malformed++;return true;
 }
 bool oft_settings_video_pair(const oft_settings_state_t *s,unsigned res,unsigned fps)
 {
-    if(!s||!s->video_cap_valid||!oft_settings_resolution(res)||fps<1||fps>6)return false;
+    if(!s||!s->video_cap_valid||!oft_settings_resolution(res)||!oft_settings_fps(fps))return false;
     for(unsigned i=0;i<s->pair_count;i++)if(s->pairs[i].resolution==res&&s->pairs[i].fps==fps&&!s->pairs[i].flags)return true;
     return false;
 }
@@ -91,6 +97,9 @@ bool oft_settings_reference_pairs(oft_settings_state_t *s,unsigned mode)
     /* DJI's specs: every size at every rate. Used only after this body declined
        capability publication, and rebuilt when it is turned. */
     static const uint8_t wide[]={0x0a,0x2d,0x10,0x69,0x6a,0x6b},tall[]={0x42,0x43,0x6c,0x69,0x6a,0x6b};
+    if(s&&mode==OFT_MODE_SLOW&&s->video_valid&&slow_pair(s->resolution,s->fps)){
+        memcpy(s->pairs,slow,sizeof(slow));s->pair_count=SLOW;s->video_cap_valid=s->reference_pairs=true;return true;
+    }
     if(!s||mode!=1||!s->video_valid||(s->video_cap_valid&&!s->reference_pairs)||
         !oft_settings_resolution(s->resolution)||s->fps<1||s->fps>6)return false;
     bool portrait=s->portrait_valid?s->portrait:memchr(tall,s->resolution,3)!=NULL;
@@ -111,15 +120,16 @@ size_t oft_settings_build(oft_setting_action_t c,unsigned a,unsigned b,uint16_t 
         p[4]=sub;p[5]=sub>>8;p[11]=len+6;p[13]=len;memcpy(p+15,keys[c],len);n=19+len;receiver=0x28;set=0;id=0x99;
     }else switch(c){
     case OFT_SET_VIDEO:
-        if(!oft_settings_resolution(a)||b<1||b>6)return 0;
-        id=0x18;n=5;p[0]=a;p[1]=b;break;
+        if(!slow_pair(a,b)&&(!oft_settings_resolution(a)||b<1||b>6))return 0;
+        id=0x18;n=5;p[0]=a;p[1]=b;p[3]=b<7?0:b==8?8:4;break;
     case OFT_SET_ZOOM:if(a<217||a>868||b)return 0;id=0xb8;n=4;p[0]=0x0a;p[1]=0x4e;p[2]=a;p[3]=a>>8;break;
-    case OFT_SET_MODE:if((a!=1&&a!=5)||b)return 0;id=0xe1;n=1;p[0]=a;break;
+    case OFT_SET_MODE:if((a!=OFT_MODE_VIDEO&&a!=OFT_MODE_PHOTO&&a!=OFT_MODE_SLOW&&a!=OFT_MODE_LAPSE&&a!=OFT_MODE_PANORAMA)||b)return 0;id=0xe1;n=1;p[0]=a;break;
     case OFT_SET_PHOTO_SIZE:if(a>5||(b!=1&&b!=3))return 0;id=0x12;n=2;p[0]=a;p[1]=b;break;
     case OFT_SET_PHOTO_FILE:if((a!=1&&a!=2)||b)return 0;id=0x16;n=1;p[0]=a;break;
     case OFT_SET_EV:if(a<0x07||a>0x19||b)return 0;id=0x2e;n=1;p[0]=a;break;
     case OFT_SET_COLOR:if((a&&a!=0x3c&&a!=0x3d)||b)return 0;id=0x42;n=1;p[0]=a;break;
     case OFT_SET_TIMER:if((a&&a!=3&&a!=5&&a!=7)||b)return 0;id=0x4a;n=6;p[1]=1;p[2]=a;break;
+    case OFT_SET_PANORAMA:if((a!=OFT_PANORAMA_WIDE&&a!=OFT_PANORAMA_GRID)||b)return 0;id=0x6e;n=1;p[0]=a;break;
     case OFT_SET_GIMBAL:if(a>OFT_GIMBAL_FPV||b)return 0;receiver=set=4;id=0x4c;n=2;p[0]=a==OFT_GIMBAL_FPV?1:2;p[1]=8;break;
     case OFT_SET_TILT_LOCK:if(a>1||b)return 0;receiver=set=4;id=0x50;n=4;p[1]=4;p[2]=1;p[3]=a;break;
     case OFT_SET_GIMBAL_SPEED:if(a>2||b)return 0;receiver=set=4;id=0x50;n=4;p[1]=5;p[2]=1;p[3]=a;break;
@@ -163,6 +173,7 @@ bool oft_settings_allowed(const uint8_t *raw,size_t n)
     case 0xe1:if(f.payload_size!=1)return false;c=OFT_SET_MODE;a=f.payload[0];break;
     case 0x12:if(f.payload_size!=2)return false;c=OFT_SET_PHOTO_SIZE;a=f.payload[0];b=f.payload[1];break;
     case 0x16:if(f.payload_size!=1)return false;c=OFT_SET_PHOTO_FILE;a=f.payload[0];break;
+    case 0x6e:if(f.payload_size!=1)return false;c=OFT_SET_PANORAMA;a=f.payload[0];break;
     case 0x9f:return f.payload_size==27&&mic_known(f.payload);
     case 0xa0:c=OFT_GET_MIC;break;case 0xa5:c=OFT_GET_TRACK;break;
     case 0xa6:{
@@ -183,6 +194,7 @@ void oft_settings_accepted(oft_settings_state_t *s,oft_setting_action_t c,unsign
     case OFT_SET_GIMBAL:s->gimbal=a==OFT_GIMBAL_FPV?a:OFT_GIMBAL_FOLLOW;s->gimbal_valid=true;break;
     case OFT_SET_TILT_LOCK:s->tilt_locked=a;break;
     case OFT_SET_GIMBAL_SPEED:s->gimbal_speed=a;s->gimbal_speed_valid=true;break;
+    case OFT_SET_PANORAMA:s->panorama=a;break;
     case OFT_SET_MIC:s->mic=(int)a-OFT_MIC_ZERO;break;
     case OFT_SET_MUTE:s->mic_muted=a;break;
     case OFT_SET_TRACK:
@@ -225,16 +237,21 @@ void oft_settings_gimbal(oft_settings_state_t *s,const oft_duml_frame_t *f)
         s->tilt_locked=f->payload[4];s->gimbal_speed=f->payload[7];s->gimbal_speed_valid=true;
     }
 }
+/* The survey's slow motion had colors at 4K 120 fps and none at 1080p 240 fps; it did not look at the others. */
+bool oft_settings_slow_color(const oft_settings_state_t *s){return s->video_valid&&s->resolution==0x10&&s->fps==7;}
 bool oft_settings_can_set(const oft_settings_state_t *s,oft_camera_state_t cam,oft_setting_action_t c,unsigned a,unsigned b,int64_t now)
 {
-    if(!s||!cam.valid||(cam.recording&&c!=OFT_SET_ZOOM&&c!=OFT_SET_EV&&(c<OFT_SET_TILT_LOCK||OFT_SETS_MIC(c)))||cam.transition||cam.playback||now<cam.updated_us||now-cam.updated_us>2000000)return false;
-    if(c==OFT_SET_MODE)return (a==1||a==5)&&!b;
-    if(c==OFT_SET_VIDEO)return cam.mode==OFT_CAPTURE_VIDEO&&s->video_valid&&oft_settings_video_pair(s,a,b);
+    if(!s||!cam.valid||(cam.recording&&c!=OFT_SET_ZOOM&&c!=OFT_SET_EV&&(c<OFT_SET_TILT_LOCK||OFT_SETS_MIC(c)||c==OFT_SET_PANORAMA))||cam.transition||cam.playback||now<cam.updated_us||now-cam.updated_us>2000000)return false;
+    /* Decision: only numbers a Pocket 3 has been seen to use. The survey names no number for slow motion, so it waits until this camera has reported it. */
+    if(c==OFT_SET_MODE)return !b&&(a==OFT_MODE_VIDEO||a==OFT_MODE_PHOTO||a==OFT_MODE_LAPSE||a==OFT_MODE_PANORAMA||(a==OFT_MODE_SLOW&&s->slow_seen));
+    if(c==OFT_SET_PANORAMA)return cam.mode==OFT_CAPTURE_PANORAMA&&s->panorama_valid&&(a==OFT_PANORAMA_WIDE||a==OFT_PANORAMA_GRID)&&!b;
+    if(c==OFT_SET_TRACK&&cam.mode!=OFT_CAPTURE_VIDEO&&cam.mode!=OFT_CAPTURE_PHOTO)return false; /* https://www.dji.com/osmo-pocket-3/faq */
+    if(c==OFT_SET_VIDEO)return cam.mode==(b<7?OFT_CAPTURE_VIDEO:OFT_CAPTURE_SLOW)&&s->video_valid&&oft_settings_video_pair(s,a,b);
     if(c==OFT_SET_ZOOM){unsigned resolution=cam.mode==OFT_CAPTURE_PHOTO?(s->photo_valid&&s->photo_aspect==1?0x10:0):s->resolution;
         return (s->video_valid||cam.mode==OFT_CAPTURE_PHOTO)&&s->lens_valid&&a>=217&&a<=217*oft_settings_zoom_max(cam.raw_mode,resolution)/100&&!b;}
-    if(c==OFT_SET_COLOR)return cam.mode==OFT_CAPTURE_VIDEO;
+    if(c==OFT_SET_COLOR)return cam.mode==OFT_CAPTURE_VIDEO||(cam.mode==OFT_CAPTURE_SLOW&&oft_settings_slow_color(s));
     if(c==OFT_SET_TIMER)return cam.mode==OFT_CAPTURE_PHOTO;
-    if(OFT_SETS_MIC(c))return cam.mode==OFT_CAPTURE_VIDEO&&s->mic_valid&&a<=(c==OFT_SET_MUTE?1:2*OFT_MIC_ZERO)&&!b;
+    if(OFT_SETS_MIC(c))return oft_capture_films(cam.mode)&&s->mic_valid&&a<=(c==OFT_SET_MUTE?1:2*OFT_MIC_ZERO)&&!b;
     if(c>=OFT_SET_EV&&c<=OFT_SET_TRACK)return true;
     // P3 GET13 returned size0/default and aspect3. Keep size unchanged; only
     // its supported still aspects1(16:9) /3(square), not arbitrary size buckets.

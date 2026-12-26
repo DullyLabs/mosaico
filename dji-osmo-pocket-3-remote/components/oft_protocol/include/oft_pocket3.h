@@ -6,7 +6,8 @@ typedef enum {
     OFT_P3_OPEN, OFT_P3_BLE_HEARTBEAT, OFT_P3_PAIR_STATUS, OFT_P3_PAIR_ACK,
     OFT_P3_PAIR_FINISH, OFT_P3_SSID, OFT_P3_PASSWORD, OFT_P3_PRESENCE,
     OFT_P3_ENABLE, OFT_P3_CONTROL_HEARTBEAT, OFT_P3_STICK, OFT_P3_RECENTER,
-    OFT_P3_FLIP, OFT_P3_PHOTO, OFT_P3_RECORD_START, OFT_P3_RECORD_STOP, OFT_P3_COMMAND_COUNT
+    OFT_P3_FLIP, OFT_P3_PHOTO, OFT_P3_RECORD_START, OFT_P3_RECORD_STOP,
+    OFT_P3_PANORAMA, OFT_P3_LAPSE_START, OFT_P3_LAPSE_STOP, OFT_P3_COMMAND_COUNT
 } oft_p3_command_t;
 /* No cmdSet/cmdId or arbitrary payload argument. Motion additionally needs a
    session-level validated control gate; the wire builder alone never arms it. */

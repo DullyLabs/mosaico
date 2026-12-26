@@ -25,6 +25,10 @@ static const definition_t defs[OFT_P3_COMMAND_COUNT]={
     [OFT_P3_PHOTO]={1,2,1,0x40,1,{1}},
     [OFT_P3_RECORD_START]={1,2,2,0x40,1,{1}},
     [OFT_P3_RECORD_STOP]={1,2,2,0x40,1,{0}},
+    /* OpenPocketCine's Pocket 3 survey: https://github.com/erik-sutton95/OpenPocketCine/blob/main/handbook/src/content/docs/devices/pocket-3/modes.md */
+    [OFT_P3_PANORAMA]={1,2,1,0x40,1,{7}},
+    [OFT_P3_LAPSE_START]={1,2,1,0x40,1,{1}},
+    [OFT_P3_LAPSE_STOP]={1,2,1,0x40,1,{0}},
 };
 size_t oft_p3_build(oft_p3_command_t c,uint16_t seq,int yaw,int pitch,uint8_t *out,size_t cap)
 {

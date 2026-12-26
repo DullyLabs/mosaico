@@ -18,6 +18,7 @@ typedef struct {
     bool battery_valid;uint8_t battery;int64_t battery_updated_us;
     bool live_enabled,action_busy,settings_busy;
     oft_camera_state_t camera;bool shutter_busy;
+    bool panorama; /* being taken: the camera turns itself, so nothing else may */
     char shutter_detail[64];unsigned shutter_news; /* goes up with each one */
     bool head_mode,head_sensor_ready,head_sensor_calibrated,head_tracking;
     unsigned head_limit_mask;

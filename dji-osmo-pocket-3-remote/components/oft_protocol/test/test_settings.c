@@ -74,6 +74,35 @@ static void test_settings_follow_the_orientation(void)
     TEST_ASSERT_TRUE(oft_settings_reference_pairs(&s,1));TEST_ASSERT_TRUE(oft_settings_video_pair(&s,0x42,1));
     s=(oft_settings_state_t){.video_valid=true,.resolution=0x10,.fps=7};TEST_ASSERT_FALSE(oft_settings_reference_pairs(&s,1));
 }
+static void test_settings_shooting_modes(void)
+{
+    uint8_t raw[100],p[300];oft_duml_frame_t f;size_t n;
+    for(unsigned mode=0;mode<256;mode++){ /* a guessed one froze another DJI camera */
+        n=oft_settings_build(OFT_SET_MODE,mode,0,1,raw,sizeof(raw));bool known=mode<=2||mode==5||mode==0x0c;
+        TEST_ASSERT_EQUAL(known,n>0);if(n)TEST_ASSERT_TRUE(oft_settings_allowed(raw,n));
+    }
+    static const uint8_t slow[][5]={{0x10,10,0,4,0},{0x10,7,0,4,0},{0x2d,7,0,4,0},{0x0a,7,0,4,0},{0x0a,8,0,8,0}}; /* as DJI's app sent them */
+    oft_settings_state_t s={.video_valid=true,.resolution=0x10,.fps=7};
+    oft_camera_state_t cam={.mode=OFT_CAPTURE_SLOW,.raw_mode=OFT_MODE_SLOW,.valid=true,.updated_us=100};
+    TEST_ASSERT_TRUE(oft_settings_reference_pairs(&s,OFT_MODE_SLOW));TEST_ASSERT_EQUAL_UINT(5,s.pair_count);
+    for(unsigned i=0;i<5;i++){
+        n=oft_settings_build(OFT_SET_VIDEO,slow[i][0],slow[i][1],1,raw,sizeof(raw));TEST_ASSERT_TRUE(oft_settings_allowed(raw,n));TEST_ASSERT_TRUE(oft_duml_decode(raw,n,&f));
+        TEST_ASSERT_EQUAL_MEMORY(slow[i],f.payload,5);TEST_ASSERT_TRUE(oft_settings_can_set(&s,cam,OFT_SET_VIDEO,slow[i][0],slow[i][1],100));
+    }
+    TEST_ASSERT_EQUAL_UINT(0,oft_settings_build(OFT_SET_VIDEO,0x2d,10,1,raw,sizeof(raw)));TEST_ASSERT_EQUAL_UINT(0,oft_settings_build(OFT_SET_VIDEO,0x2d,8,1,raw,sizeof(raw)));
+    TEST_ASSERT_FALSE(oft_settings_can_set(&s,cam,OFT_SET_VIDEO,0x10,3,100));TEST_ASSERT_FALSE(oft_settings_can_set(&s,cam,OFT_SET_TRACK,500u<<16|400,200u<<16|300,100));
+    TEST_ASSERT_TRUE(oft_settings_can_set(&s,cam,OFT_SET_COLOR,0x3c,0,100));s.fps=10;TEST_ASSERT_FALSE(oft_settings_can_set(&s,cam,OFT_SET_COLOR,0x3c,0,100));
+    s.fps=3;s.video_cap_valid=false;TEST_ASSERT_FALSE(oft_settings_reference_pairs(&s,OFT_MODE_SLOW)); /* still the last mode's */
+    TEST_ASSERT_FALSE(oft_settings_can_set(&s,cam,OFT_SET_MODE,OFT_MODE_SLOW,0,100));s.slow_seen=true;TEST_ASSERT_TRUE(oft_settings_can_set(&s,cam,OFT_SET_MODE,OFT_MODE_SLOW,0,100));
+    cam.mode=OFT_CAPTURE_LAPSE;TEST_ASSERT_FALSE(oft_settings_can_set(&s,cam,OFT_SET_VIDEO,0x10,3,100));TEST_ASSERT_FALSE(oft_settings_can_set(&s,cam,OFT_SET_COLOR,0,0,100));
+    uint8_t lapse[21]={3,20,0,20,0,0x50,0x46},wide[]={7,0,0};f=named_frame(OFT_SUB_LAPSE,lapse,sizeof(lapse),p);oft_settings_observe(&s,&f,1);
+    TEST_ASSERT_TRUE(s.lapse_valid);TEST_ASSERT_EQUAL_UINT(20,s.lapse_every);TEST_ASSERT_EQUAL_UINT(18000,s.lapse_for);
+    cam.mode=OFT_CAPTURE_PANORAMA;TEST_ASSERT_FALSE(oft_settings_can_set(&s,cam,OFT_SET_PANORAMA,5,0,100));
+    f=named_frame(OFT_SUB_PANORAMA,wide,sizeof(wide),p);oft_settings_observe(&s,&f,1);TEST_ASSERT_TRUE(s.panorama_valid&&s.panorama==OFT_PANORAMA_GRID);
+    TEST_ASSERT_TRUE(oft_settings_can_set(&s,cam,OFT_SET_PANORAMA,5,0,100));cam.recording=true;TEST_ASSERT_FALSE(oft_settings_can_set(&s,cam,OFT_SET_PANORAMA,5,0,100));
+    n=oft_settings_build(OFT_SET_PANORAMA,5,0,1,raw,sizeof(raw));TEST_ASSERT_TRUE(oft_settings_allowed(raw,n));oft_duml_decode(raw,n,&f);TEST_ASSERT_EQUAL_UINT8(0x6e,f.cmd_id);
+    TEST_ASSERT_EQUAL_UINT(0,oft_settings_build(OFT_SET_PANORAMA,6,0,1,raw,sizeof(raw)));
+}
 static void test_settings_photo_and_unknown_values(void)
 {
     uint8_t p[300],v[]={1,5,0,2,1,0,2,0};oft_settings_state_t s={0};
@@ -198,4 +227,4 @@ static void test_settings_microphone(void)
     heard[18]=0x90;f.payload_size=27;TEST_ASSERT_FALSE(oft_settings_mic(&s,&f));
 }
 void oft_settings_selftests(void)
-{RUN_TEST(test_settings_tracking);RUN_TEST(test_settings_what_is_tracked);RUN_TEST(test_settings_microphone);RUN_TEST(test_settings_camera_controls);RUN_TEST(test_settings_follow_the_orientation);RUN_TEST(test_settings_camera_reports);RUN_TEST(test_settings_wire_allowlist);RUN_TEST(test_settings_capabilities_not_cartesian);RUN_TEST(test_settings_named_bounds);RUN_TEST(test_settings_mode_record_and_zoom_gates);RUN_TEST(test_settings_photo_and_unknown_values);RUN_TEST(test_settings_owner_capture);}
+{RUN_TEST(test_settings_shooting_modes);RUN_TEST(test_settings_tracking);RUN_TEST(test_settings_what_is_tracked);RUN_TEST(test_settings_microphone);RUN_TEST(test_settings_camera_controls);RUN_TEST(test_settings_follow_the_orientation);RUN_TEST(test_settings_camera_reports);RUN_TEST(test_settings_wire_allowlist);RUN_TEST(test_settings_capabilities_not_cartesian);RUN_TEST(test_settings_named_bounds);RUN_TEST(test_settings_mode_record_and_zoom_gates);RUN_TEST(test_settings_photo_and_unknown_values);RUN_TEST(test_settings_owner_capture);}
