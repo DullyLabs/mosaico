@@ -6,7 +6,7 @@
 /* Existing reviewed Pocket 3 profile; not a generic DJI command catalogue.
    Sources: devices/pocket3{,_normal}.py, control/gimbal_profile.py and
    protocol/camera_actions.py. Shutter: reviewed OPC Commands.swift at9c4e7334;
-   physical-button requests only. No RTMP, calibration or raw PWM API. */
+   only for a button press or the photo run it started. No RTMP, calibration or raw PWM API. */
 typedef struct {uint8_t target,set,id,flags,size;uint8_t payload[24];} definition_t;
 static const definition_t defs[OFT_P3_COMMAND_COUNT]={
     [OFT_P3_OPEN]={0xf0,0,0x2b,0x40,2,{4,0}},

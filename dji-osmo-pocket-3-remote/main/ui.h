@@ -12,7 +12,7 @@ void ui_show_settings(void);
 // AI held down: does what Settings says.
 void ui_held_ai(void);
 int ui_brightness(void);                // percent
-// Connected, or on the way there without having to be asked again.
+// Connected, or on the way there without having to be asked again, or with a run of photos waiting for the camera.
 bool ui_is_connected(void);
 
 // main.c or the simulator does these: small numbers that survive a power-off.

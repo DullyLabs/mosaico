@@ -24,13 +24,13 @@ The camera hands over its Wi-Fi password each time, so there is nothing to type.
 
 ## Using it
 
-Shared buttons (POWER, holding BOOT for apps, waking with AI) are in the [main README](../README.md#buttons). Without a camera connected, the Mosaico sleeps after three minutes.
+Shared buttons (POWER, holding BOOT for apps, waking with AI) are in the [main README](../README.md#buttons). Without a camera connected, the Mosaico sleeps after three minutes, unless a run of photos is under way: that waits ten minutes for the camera to come back.
 
 ### Buttons
 
 | Button | Action |
 |---|---|
-| AI (short press) | Starts or stops recording, or takes a photo. |
+| AI (short press) | Starts or stops recording, takes a photo, or starts or stops a run of photos. |
 | AI (held) | Switches between photo and video, or runs what you picked under Hold AI in Settings. |
 | BOOT (short press) | Opens or closes Settings. |
 
@@ -43,7 +43,7 @@ Shared buttons (POWER, holding BOOT for apps, waking with AI) are in the [main R
 | Beside the picture | Center at the bottom left, Turn 180° at the bottom right, and the time left on the card above it. Remote and camera battery sit in the top corners. |
 | Joystick (default) | Put a finger anywhere on the circle and drag; further is faster, and letting go stops. |
 | Tilting (Settings) | Hold a finger on the circle for a second, then tilt the Mosaico to aim. Let go to stop. |
-| Shutter (bottom right) | Starts or stops recording, or takes a photo. The recording time is above it. |
+| Shutter (bottom right) | Starts or stops recording, or takes a photo. With an interval set, starts or stops a run of photos, and shows the interval below. The recording time, or the number of photos taken, is above it. |
 | Microphone (below the shutter) | Mutes or unmutes the camera, except while recording. Video only. |
 | Three bars (bottom left) | Opens the camera menu. |
 
@@ -65,6 +65,7 @@ Open with the three-bar button on the live screen. The camera remembers what you
 | Shape | Photo | 16:9, Square |
 | File | Photo | JPEG, RAW + JPEG |
 | Timer | Photo | Off, 3 s, 5 s, 7 s |
+| Interval | Photo | Off, or every 1 s to 5 min; no limit, or 10 to 1000 photos. Sets the camera's timer to Off, and the timer sets this to Off. Forgotten at restart. |
 | Center, Turn 180° | Both | Centers the camera or turns it around |
 
 ## Settings

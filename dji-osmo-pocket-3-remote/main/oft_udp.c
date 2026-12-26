@@ -35,6 +35,9 @@ static oft_shutter_action_t shutter_request_action;
 static oft_shutter_tx_t shutter;
 static int64_t shutter_cooldown;
 static bool shutter_write_authorized;
+static oft_interval_t interval;
+static bool run_photo;
+static int run_result;
 static oft_settings_snapshot_t settings;
 static struct {oft_setting_action_t action;unsigned a,b;int64_t at;} setting_request;
 static struct {bool active,acknowledged,queried;oft_setting_action_t action;unsigned a,b;uint16_t sequence,verify_sequence;int64_t at;} setting_tx;
@@ -78,7 +81,8 @@ void oft_udp_settings_snapshot(oft_settings_snapshot_t *out)
 bool oft_udp_setting(oft_setting_action_t c,unsigned a,unsigned b)
 {
     int64_t now=esp_timer_get_time();portENTER_CRITICAL(&mux);
-    bool ok=view.state==OFT_UDP_READY&&!view.action_busy&&!head_held&&!view.shutter_busy&&
+    bool ok=view.state==OFT_UDP_READY&&!view.action_busy&&!head_held&&(!view.shutter_busy||interval.running)&&
+        (!interval.running||(c!=OFT_SET_MODE&&c!=OFT_SET_PHOTO_SIZE&&c!=OFT_SET_PHOTO_FILE&&c!=OFT_SET_TIMER))&&
         (!settings.busy||c==OFT_SET_ZOOM||c==OFT_SET_EV||c==OFT_SET_MIC||c==OFT_SET_TRACK)&&oft_settings_can_set(&settings.values,view.camera,c,a,b,now);
     if(ok)setting_request=(typeof(setting_request)){c,a,b,now};
     else {strlcpy(settings.detail,"Not available now",sizeof(settings.detail));settings.failures++;}
@@ -90,11 +94,21 @@ bool oft_udp_shutter(int64_t at)
 {
     portENTER_CRITICAL(&mux);
     oft_shutter_action_t action=oft_capture_select(view.camera,at);
+    if(oft_interval_press(&interval,at,view.state==OFT_UDP_READY&&action==OFT_SHUTTER_PHOTO)){portEXIT_CRITICAL(&mux);return true;}
     bool accepted=view.state==OFT_UDP_READY&&!view.shutter_busy&&(!view.settings_busy||action==OFT_SHUTTER_STOP)&&action!=OFT_SHUTTER_NONE&&!atomic_load(&shutter_request);
     if(accepted){shutter_request_action=action;atomic_store(&shutter_request,(long long)at);}
     else {strlcpy(view.shutter_detail,"Not ready yet",sizeof(view.shutter_detail));view.shutter_news++;}
     portEXIT_CRITICAL(&mux);return accepted;
 }
+void oft_udp_interval(oft_interval_t *out){portENTER_CRITICAL(&mux);*out=interval;portEXIT_CRITICAL(&mux);}
+bool oft_udp_set_interval(unsigned every_s,unsigned total)
+{
+    portENTER_CRITICAL(&mux);
+    bool ok=!interval.running;
+    if(ok){interval.every_s=every_s;interval.total=total;}
+    portEXIT_CRITICAL(&mux);return ok;
+}
+void oft_udp_stop_interval(void){portENTER_CRITICAL(&mux);oft_interval_stop(&interval);portEXIT_CRITICAL(&mux);}
 bool oft_udp_keyframe(void)
 {
     oft_udp_snapshot_t s;oft_udp_snapshot(&s);int64_t now=esp_timer_get_time();
@@ -304,7 +318,7 @@ static void settings_tick(int64_t now)
     if(shutter.pending||now<shutter_cooldown||atomic_load(&shutter_request))return;
     portENTER_CRITICAL(&mux);typeof(setting_request) request=setting_request;setting_request.at=0;portEXIT_CRITICAL(&mux);
     if(request.at){
-        if(now<request.at||now-request.at>2000000||view.action_busy||head_held||view.shutter_busy||
+        if(now<request.at||now-request.at>2000000||view.action_busy||head_held||
             !oft_settings_can_set(&settings.values,view.camera,request.action,request.a,request.b,now))return;
         if(!setting_start(request.action,request.a,request.b,now))setting_complete(false,"Not sent");
         return;
@@ -316,6 +330,29 @@ static void settings_tick(int64_t now)
         uint16_t seq;if(!setting_send(c,0,0,&seq))return;
         if(index>=OFT_SETTINGS_SUB_COUNT){setting_tx=(typeof(setting_tx)){.active=true,.action=c,.sequence=seq,.at=now};portENTER_CRITICAL(&mux);settings.busy=true;view.settings_busy=true;portEXIT_CRITICAL(&mux);}
     }
+}
+static bool send_shutter(oft_shutter_action_t action,int64_t now)
+{
+    oft_p3_command_t cmd=action==OFT_SHUTTER_PHOTO?OFT_P3_PHOTO:action==OFT_SHUTTER_START?OFT_P3_RECORD_START:OFT_P3_RECORD_STOP;
+    uint16_t seq;shutter_write_authorized=true;bool sent=profile(cmd,0,0,&seq);shutter_write_authorized=false;
+    if(sent){oft_shutter_begin(&shutter,action,seq,now);shutter_cooldown=now+750000;run_photo=false;}
+    return sent;
+}
+static void interval_tick(int64_t now)
+{
+    portENTER_CRITICAL(&mux);
+    if(view.camera.mode==OFT_CAPTURE_VIDEO)oft_interval_stop(&interval);
+    bool running=interval.running;
+    bool take=oft_interval_step(&interval,now,view.state==OFT_UDP_READY&&!settings.busy&&!shutter.pending&&now>=shutter_cooldown&&
+        oft_capture_select(view.camera,now)==OFT_SHUTTER_PHOTO,run_result);
+    bool gave_up=running&&!interval.running&&interval.refused>=OFT_INTERVAL_TRIES;
+    if(gave_up){strlcpy(view.shutter_detail,"Stopped: check the Pocket 3",sizeof(view.shutter_detail));view.shutter_news++;}
+    portEXIT_CRITICAL(&mux);
+    run_result=0;
+    if(gave_up)wake_ui();
+    if(!take)return;
+    if(send_shutter(OFT_SHUTTER_PHOTO,now))run_photo=true;
+    else run_result=-1;
 }
 static bool control_send(int y,int p,void *unused)
 {(void)unused;return profile(OFT_P3_STICK,y,p,NULL);}
@@ -523,7 +560,10 @@ static void manager(void *unused)
     (void)unused;
     for(;;){
         oft_network_snapshot_t wifi;oft_network_snapshot(&wifi);oft_ble_snapshot_t ble;oft_ble_snapshot(&ble);
-        if(view.state!=OFT_UDP_READY){atomic_store(&shutter_request,0);shutter.pending=false;}
+        if(view.state!=OFT_UDP_READY){
+            atomic_store(&shutter_request,0);shutter.pending=false;run_result=0;
+            portENTER_CRITICAL(&mux);interval.pending=false;portEXIT_CRITICAL(&mux);
+        }
         bool gate=wifi.state==OFT_NETWORK_CONNECTED&&ble.state==OFT_BLE_READY&&ble.pairing_status==1;
         if(!gate){
             if(sock>=0)close_session(view.state==OFT_UDP_READY,"Network/BLE unavailable");
@@ -593,9 +633,7 @@ static void manager(void *unused)
             if(press&&view.state==OFT_UDP_READY&&!shutter.pending&&now>=shutter_cooldown&&now>=press&&now-press<500000){
                 oft_shutter_action_t action=oft_capture_select(view.camera,now);
                 if(action!=OFT_SHUTTER_NONE&&action==pressed_action&&(!settings.busy||action==OFT_SHUTTER_STOP)){
-                    oft_p3_command_t cmd=action==OFT_SHUTTER_PHOTO?OFT_P3_PHOTO:action==OFT_SHUTTER_START?OFT_P3_RECORD_START:OFT_P3_RECORD_STOP;
-                    uint16_t seq;shutter_write_authorized=true;bool sent=profile(cmd,0,0,&seq);shutter_write_authorized=false;
-                    if(sent){oft_shutter_begin(&shutter,action,seq,now);shutter_cooldown=now+750000;}
+                    bool sent=send_shutter(action,now);
                     portENTER_CRITICAL(&mux);strlcpy(view.shutter_detail,sent?"":"Not sent",sizeof(view.shutter_detail));view.shutter_news++;portEXIT_CRITICAL(&mux);
                 }
             }
@@ -603,9 +641,11 @@ static void manager(void *unused)
             if(shutter.result){
                 int result=shutter.result;shutter.result=0;
                 const char *detail=result==-1?"No answer: check the Pocket 3":result<0?"The Pocket 3 refused":shutter.action!=OFT_SHUTTER_PHOTO?"":settings.values.timer?"Photo timer started":"Photo taken";
+                if(run_photo){run_result=result<0?-1:1;detail="";run_photo=false;}
                 portENTER_CRITICAL(&mux);strlcpy(view.shutter_detail,detail,sizeof(view.shutter_detail));view.shutter_news++;portEXIT_CRITICAL(&mux);
                 wake_ui();
             }
+            interval_tick(now);
             if(deadline&&now>=deadline)close_session(true,"UDP startup response timeout");
             if(view.state==OFT_UDP_READY){
                 oft_input_t input;portENTER_CRITICAL(&mux);input=latest_input;portEXIT_CRITICAL(&mux);

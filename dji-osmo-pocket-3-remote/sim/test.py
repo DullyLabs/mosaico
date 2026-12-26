@@ -14,6 +14,16 @@ MENU = READY + "tap 66 364\nwait 150\n"
 GIMBAL = READY + "boot\ntap 240 359\nwait 150\n"
 
 PICTURE = READY + "picture\nwait 150\n"
+# The intervalometer: its page from a photo's menu, 5 s and 100 picked there, back to the picture, and the shutter.
+PHOTO_MENU = "mode photo\n" + MENU
+INTERVAL = PHOTO_MENU + "tap 358 353\nwait 150\n"
+FIVE, HUNDRED = "tap 417 162\nwait 150\n", "tap 63 402\nwait 150\n"
+BACK = "tap 50 48\nwait 150\n"
+ARMED = INTERVAL + FIVE + HUNDRED + BACK + BACK + "picture\nwait 150\n"
+SHUT = "tap 414 364\nwait 150\n"
+RUNNING = ARMED + SHUT
+PICKED, STARTED = ["interval 5 0", "interval 5 100"], ["interval 5 0", "interval 5 100", "run starts"]
+
 def track(x, y, w, h): return f"set 33 {x << 16 | y} {w << 16 | h}"
 
 # name, script, and exactly what was asked (steering has its own checks)
@@ -55,8 +65,31 @@ TESTS = [
     ("the menu follows a mode changed under a finger", MENU + "press 240 130\nsquare\nmode photo\nwait 200\nrelease\nwait 200\ntap 240 130\n", ["set 21 326 0", "set 27 16 0"]),
     ("brightness is kept when BOOT cuts the drag short", READY + "boot\npress 240 134\nmove 100 134\nmove 20 134\nboot\nrelease\n", ["remember brightness 5"]),
     ("shapes", "mode photo\n" + MENU + "tap 83 293\nwait 150\ntap 240 160\n", ["set 23 0 3"]),
-    ("files", "mode photo\n" + MENU + "tap 240 293\nwait 150\ntap 240 160\n", ["set 24 2 0"]),
-    ("timer", "mode photo\n" + MENU + "tap 397 293\nwait 150\ntap 240 160\n", ["set 29 3 0"]),
+    ("files", "mode photo\n" + MENU + "tap 358 272\nwait 150\ntap 240 160\n", ["set 24 2 0"]),
+    ("timer", "mode photo\n" + MENU + "tap 122 353\nwait 150\ntap 240 160\n", ["set 29 3 0"]),
+    ("interval-off", INTERVAL, []),
+    ("interval-5s-100", INTERVAL + FIVE + HUNDRED, PICKED),
+    ("menu-interval", INTERVAL + FIVE + HUNDRED + BACK, PICKED),
+    ("interval-longest", INTERVAL + "tap 417 230\nwait 150\ntap 417 402\nwait 150\n", ["interval 300 0", "interval 300 1000"]),
+    ("interval in a square photo", "mode photo\nsquare\n" + MENU + "tap 358 320\nwait 150\ntap 181 162\n", ["interval 1 0"]),
+    ("armed", ARMED, PICKED),
+    ("off takes one photo", INTERVAL + "tap 181 334\nwait 150\n" + BACK + BACK + SHUT, ["interval 0 10", "shutter"]),
+    ("running", RUNNING + "taken 12\nwait 150\n", STARTED),
+    ("running-long", INTERVAL + FIVE + "tap 417 402\nwait 150\n" + BACK + BACK + "picture\nbutton\ntaken 999\nwait 150\n", ["interval 5 0", "interval 5 1000", "run starts"]),
+    ("running-no-limit", INTERVAL + FIVE + BACK + BACK + "picture\nbutton\ntaken 7\nwait 150\n", ["interval 5 0", "run starts"]),
+    ("the shutter stops a run", RUNNING + SHUT + SHUT, STARTED + ["run stops", "run starts"]),
+    ("AI starts and stops a run", ARMED + "button\nbutton\n", STARTED + ["run stops"]),
+    ("armed leaves video's shutter", ARMED + "mode video\nwait 150\n" + SHUT, PICKED + ["shutter"]),
+    ("an interval turns the camera's timer off", PHOTO_MENU + "tap 122 353\nwait 150\ntap 240 160\nwait 150\ntap 358 353\nwait 150\n" + FIVE, ["set 29 3 0", "set 29 0 0", "interval 5 0"]),
+    ("a timer turns the interval off", INTERVAL + FIVE + BACK + "tap 122 353\nwait 150\ntap 240 160\nwait 150\n", ["interval 5 0", "set 29 3 0", "interval 0 0"]),
+    ("timer Off keeps the interval", INTERVAL + FIVE + BACK + "tap 122 353\nwait 150\ntap 83 160\nwait 150\n", ["interval 5 0", "set 29 0 0"]),
+    ("menu-running", RUNNING + "tap 66 364\nwait 150\ntap 383 48\ntap 197 48\ntap 122 272\ntap 358 272\ntap 122 353\ntap 358 353\nwait 150\n", STARTED),
+    ("exposure, zoom and center during a run", RUNNING + "tap 66 364\nwait 150\ntap 240 198\nwait 100\ntap 460 130\nwait 150\ntap 122 434\n", STARTED + ["set 27 16 0", "set 21 434 0", "center"]),
+    ("holding AI keeps the mode during a run", RUNNING + "ai\nwait 100\n", STARTED),
+    ("AI on the interval page starts from there", INTERVAL + FIVE + "button\nwait 250\ntap 122 434\n", ["interval 5 0", "run starts", "center"]),
+    ("disconnecting ends a run", RUNNING + DISCONNECT, STARTED + ["run stops", "disconnect"]),
+    ("switching apps ends a run", RUNNING + "hold\n" + HOME_APP + "wait 600\n", STARTED + ["run stops", "disconnect", "switch app 0", "scan"]),
+    ("a lost link keeps the run", RUNNING + "udp 5\nwait 2600\n" + READY + SHUT, STARTED + ["disconnect", "scan", "run stops"]),
     ("gimbal", GIMBAL, []),
     ("tilt lock", GIMBAL + "tap 240 160\n", ["set 31 1 0"]),
     ("FPV", GIMBAL + "tap 397 160\n", ["set 30 2 0"]),
@@ -183,6 +216,8 @@ def steering():
         run("ble 2 0\nwait 1200\n", SHOTS / "counting-down.png", **usual)
         run("ble 7 0\nwait 1200\n", SHOTS / "longer-than-usual.png", took0="1")
         run("ble 5 0\nwait 250\nble 7 0\nwait 250\n", SHOTS / "connecting-after-the-tap.png", **usual)
+    waiting = run(RUNNING + "udp 0\nble 9 0\nwait 11000\n")
+    if waiting.count("scan") < 4: problems.append(f"gave up on a run's camera: {waiting}")
     gone = run(READY + "ai\n", hold_ai="4")
     if gone != ["set 22 5 0"]: problems.append(f"a saved Hold AI choice that no longer exists: {gone}")
     return problems
@@ -194,5 +229,5 @@ with ThreadPoolExecutor(6) as pool:
     problems = [p for p in pool.map(check, TESTS) if p] + stick.result()
 protocol = subprocess.run([HERE / "build/protocol"], capture_output=True, text=True)
 print(protocol.stdout, end="")
-print(*problems, f"{len(TESTS) + 14} screen checks, {len(problems)} failed", sep="\n")
+print(*problems, f"{len(TESTS) + 15} screen checks, {len(problems)} failed", sep="\n")
 sys.exit(bool(problems) or protocol.returncode)

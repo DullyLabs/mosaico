@@ -75,6 +75,7 @@ int main(void)
     void oft_head_target_selftests(void);
     void oft_media_selftests(void);
     void oft_capture_selftests(void);
+    void oft_interval_selftests(void);
     void oft_settings_selftests(void);
     void oft_touch_lease_selftests(void);
     void oft_video_policy_selftests(void);
@@ -89,6 +90,7 @@ int main(void)
     oft_head_target_selftests();
     oft_media_selftests();
     oft_capture_selftests();
+    oft_interval_selftests();
     oft_settings_selftests();
     oft_touch_lease_selftests();
     oft_video_policy_selftests();

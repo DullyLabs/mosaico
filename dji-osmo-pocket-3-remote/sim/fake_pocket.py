@@ -42,6 +42,7 @@ class Camera(asyncio.DatagramProtocol):
             self.clips.append((sps + pps, pictures))
         self.session = self.streaming = None
         self.asked, self.failing = [], 0
+        self.mode, self.photos = 1, 0
         self.box, self.tag, self.tracked = None, bytes(2), 0
         self.audio = bytes([0xC0, 4, 0x1D, 5, 0, 0, 0, 0, 16, 0, 0, 0, 0, 1, 1, 1, 50, 0x90, 0, 0, 0, 0, 0x90, 0, 0, 0, 0])      # as a real one with a DJI Mic 2
 
@@ -87,13 +88,14 @@ class Camera(asyncio.DatagramProtocol):
     async def report(self):
         """Its state, over and over."""
         gimbal, status, battery = bytearray(49), bytearray(58), bytearray(21)
-        status[57], battery[20] = 1, 76
+        battery[20] = 76
         struct.pack_into("<II", status, 5, 120000, 60000)
         struct.pack_into("<H", status, 17, 5000)
         session = self.session
         while self.session == session:
             self.send(1, struct.pack("<HHHHHHHHHHHHH", 0, self.shown & 0xFFFF, 0, 0, 0, self.told & 0xFFFF, 0, 0, self.heard, self.heard, 0, 0, 0))
             self.tell(4, 0, 4, 5, bytes(gimbal))
+            status[57] = self.mode
             self.tell(1, 0, 2, 0x80, bytes(status))
             if self.box: self.tell(1, 0, 2, 0x89, bytes(5) + self.tag + struct.pack("<4f", self.box[0] + .2, *self.box[1:]))     # it found the subject beside where it was asked
             self.tell(0x0B, 0, 0x0D, 2, bytes(battery))
@@ -124,6 +126,16 @@ class Camera(asyncio.DatagramProtocol):
             self.tell(0x41, 0x80, 9, 0xA8, b"\xE1" if refused else b"\0", number)
             self.idr_due = not refused and not silent and not (self.one_idr and self.streaming)
             self.streaming = self.streaming or asyncio.ensure_future(self.stream())
+        elif (receiver, group, command) == (1, 2, 1):
+            self.photos += 1
+            print("photo", self.photos, flush=True)
+            self.tell(1, 0x80, 2, 1, b"\0", number)
+        elif (receiver, group, command) == (1, 2, 0xE1):
+            self.mode = payload[0]
+            print("mode", self.mode, flush=True)
+            self.tell(1, 0x80, 2, 0xE1, b"\0", number)
+        elif (receiver, group, command) == (1, 2, 0x13): self.tell(1, 0x80, 2, 0x13, b"\0\0\1", number)
+        elif (receiver, group, command) == (1, 2, 0x17): self.tell(1, 0x80, 2, 0x17, b"\0\1", number)
         elif (receiver, group, command) == (4, 4, 0x50): self.tell(4, 0x80, 4, 0x50, bytes([0, 1, 4, 1, 0, 5, 1, 1]), number)
         elif (receiver, group, command) == (1, 2, 0xA5): self.tell(1, 0x80, 2, 0xA5, bytes([0, bool(self.box)]) + self.tag, number)
         elif (receiver, group, command) == (1, 2, 0xA6):

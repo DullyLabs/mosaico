@@ -2,6 +2,7 @@
 #include "esp_err.h"
 #include "oft_control.h"
 #include "oft_capture.h"
+#include "oft_interval.h"
 #include "oft_settings.h"
 typedef struct {oft_settings_state_t values;bool busy;unsigned failures;char detail[80];} oft_settings_snapshot_t;
 void oft_udp_settings_snapshot(oft_settings_snapshot_t *out);
@@ -24,11 +25,14 @@ typedef struct {
 esp_err_t oft_udp_start(void);
 void oft_udp_wake(void);
 void oft_udp_snapshot(oft_udp_snapshot_t *out);
-bool oft_udp_moving(void); /* the camera is being steered or follows something, or did a moment ago */
+bool oft_udp_moving(void);
 void oft_udp_input(const oft_input_t *input);
 void oft_udp_disconnect(void);
 bool oft_udp_action(bool flip);
 bool oft_udp_shutter(int64_t physical_press_us);
+void oft_udp_interval(oft_interval_t *out);
+bool oft_udp_set_interval(unsigned every_s,unsigned total);
+void oft_udp_stop_interval(void);
 void oft_udp_head_mode(bool head_mode);
 void oft_udp_head_hold(bool held,bool new_press);
 /* Only queues a typed request; the existing UDP owner remains the only writer. */

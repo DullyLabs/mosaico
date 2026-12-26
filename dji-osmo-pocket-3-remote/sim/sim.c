@@ -1,5 +1,5 @@
 // Runs the Pocket 3 screens on a Mac against a pretend camera, driven by lines on stdin: those of ../../common/sim/screen.h, and
-//   ble STATE CHOICES | wifi STATE | udp STATE | mode video|photo | portrait 0|1 | square | exposure EV | recording 0|1 | tilt CALIBRATED TRACKING | limit MASK | picture | said WORDS | battery PERCENT CHARGING | track X Y W H (thousandths) | untrack | mic GAIN | muted | card SECONDS-LEFT | recorded SECONDS | hold | boot | ai (held)
+//   ble STATE CHOICES | wifi STATE | udp STATE | mode video|photo | portrait 0|1 | square | exposure EV | recording 0|1 | tilt CALIBRATED TRACKING | limit MASK | picture | said WORDS | battery PERCENT CHARGING | track X Y W H (thousandths) | untrack | mic GAIN | muted | card SECONDS-LEFT | recorded SECONDS | hold | boot | ai (held) | button (AI pressed) | taken N
 #include "../../common/platform.h"
 #include "../../common/sim/screen.h"
 #include "../main/ui.h"
@@ -17,6 +17,7 @@ static oft_settings_snapshot_t set;
 static uint32_t pictures;
 static int64_t pictured;
 static bool steering;
+static oft_interval_t interval;
 
 int64_t esp_timer_get_time(void) { return (int64_t)ticks() * 1000 + 1; }
 void platform_tick(void) {}
@@ -36,7 +37,23 @@ void oft_udp_input(const oft_input_t *in) {
 void oft_udp_head_hold(bool held, bool new_press) {}
 void oft_udp_head_mode(bool on) { printf("tilt mode %d\n", on); udp.head_mode = on; }
 bool oft_udp_action(bool flip) { printf(flip ? "turn 180\n" : "center\n"); return true; }
-bool oft_udp_shutter(int64_t at) { printf("shutter\n"); return true; }
+bool oft_udp_shutter(int64_t at) {
+    bool was = interval.running;
+    if (oft_interval_press(&interval, at, udp.state == OFT_UDP_READY && udp.camera.mode == OFT_CAPTURE_PHOTO)) printf(was ? "run stops\n" : "run starts\n");
+    else printf("shutter\n");
+    return true;
+}
+void oft_udp_interval(oft_interval_t *out) { *out = interval; }
+bool oft_udp_set_interval(unsigned every, unsigned total) {
+    printf("interval %u %u\n", every, total);
+    interval.every_s = every;
+    interval.total = total;
+    return true;
+}
+void oft_udp_stop_interval(void) {
+    if (interval.running) printf("run stops\n");
+    oft_interval_stop(&interval);
+}
 void oft_udp_disconnect(void) { printf("disconnect\n"); udp.state = OFT_UDP_OFF; ble.state = OFT_BLE_IDLE; }
 bool oft_ble_select(unsigned i) { printf("select %u\n", i); return true; }
 void oft_ble_rescan(void) { printf("scan\n"); }
@@ -130,6 +147,8 @@ int main(void) {
         else if (!strcmp(word, "limit")) udp.head_limit_mask = a;
         else if (!strcmp(word, "picture")) { pictures++; pictured = esp_timer_get_time(); }
         else if (!strcmp(word, "said")) { snprintf(udp.shutter_detail, sizeof udp.shutter_detail, "%s", rest); udp.shutter_news++; }
+        else if (!strcmp(word, "button")) { oft_udp_shutter(esp_timer_get_time()); run(40); }
+        else if (!strcmp(word, "taken")) interval.taken = a;
         else if (!strcmp(word, "hold")) { ui_show_apps(); run(40); }
         else if (!strcmp(word, "boot")) { ui_show_settings(); run(40); }
         else if (!strcmp(word, "ai")) { ui_held_ai(); run(40); }
