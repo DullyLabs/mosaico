@@ -499,6 +499,7 @@ static void manager(void *unused)
         if(!gate){
             if(sock>=0)close_session(view.state==OFT_UDP_READY,"Network/BLE unavailable");
             attempted=false;
+            if(view.state==OFT_UDP_FAULT&&ble.state<OFT_BLE_READY)state(OFT_UDP_OFF,"");
         }else if(!attempted){attempted=true;open_session(wifi.ip);}
         if(atomic_exchange(&stop_requested,false)){close_session(false,"Control/session stopped");attempted=true;}
         if(atomic_exchange(&disconnect_requested,false)){

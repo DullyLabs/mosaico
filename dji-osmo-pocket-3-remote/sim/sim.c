@@ -1,5 +1,5 @@
 // Runs the Pocket 3 screens on a Mac against a pretend camera, driven by lines on stdin: those of ../../common/sim/screen.h, and
-//   ble STATE CHOICES | udp STATE | mode video|photo | recording 0|1 | tilt CALIBRATED TRACKING | limit MASK | picture | said WORDS | battery PERCENT CHARGING | calls
+//   ble STATE CHOICES | wifi STATE | udp STATE | mode video|photo | recording 0|1 | tilt CALIBRATED TRACKING | limit MASK | picture | said WORDS | battery PERCENT CHARGING | calls
 #include "../../common/platform.h"
 #include "../../common/sim/screen.h"
 #include "../main/ui.h"
@@ -92,6 +92,7 @@ int main(void) {
                 ble.choices[i].address[0] = 0xA0 + i;
             }
         } else if (!strcmp(word, "udp")) { udp.state = a; udp.live_enabled = a == OFT_UDP_READY; strcpy(udp.detail, "UDP receive timeout"); }
+        else if (!strcmp(word, "wifi")) wifi.state = a;
         else if (!strcmp(word, "mode")) set_mode(!strcmp(rest, "photo"));
         else if (!strcmp(word, "recording")) udp.camera.recording = a;
         else if (!strcmp(word, "tilt")) { udp.head_sensor_calibrated = a; udp.head_tracking = b; }

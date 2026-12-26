@@ -8,7 +8,7 @@ Two apps on Espressif's 480×480 touchscreen gadget, in C with LVGL and ESP-IDF 
   - `app/`: the screens and the Home Assistant client. Runs on the Mosaico and in the simulator.
   - `main/`: Wi-Fi, sleep and the buttons.
   - `sim/`: the same screens on a Mac against a fake Home Assistant.
-- [`dji-osmo-pocket-3-remote/`](dji-osmo-pocket-3-remote): the camera remote. Its `sim/` has a pretend camera and also runs the protocol tests. It passes those but does not work on a real Mosaico yet.
+- [`dji-osmo-pocket-3-remote/`](dji-osmo-pocket-3-remote): the camera remote. Its `sim/` has a pretend camera and also runs the protocol tests.
 - [`common/`](common): what both use: the screen, touch, battery gauge and app switch (`board.c`), drawing parts, fonts, LVGL's settings and the flash layout.
 
 To test either app: `cd <app>/sim && make && ./test.py`
@@ -27,7 +27,7 @@ In the Pocket 3 remote AI records or takes a photo, and BOOT does nothing while 
 
 ## The Pocket 3
 
-Turn the camera on near it. The first time, tap Confirm on the camera; after that it connects by itself. The camera hands over its Wi-Fi password each time, so there is nothing to type and nothing to lose. The home Wi-Fi and token stay where they are.
+On the camera, set Settings > Wireless Connection > Wi-Fi Frequency to 2.4 GHz, the only band the Mosaico has, and close DJI Mimo. Then turn the camera on near the Mosaico. The first time, tap Confirm on the camera; after that it connects by itself. The camera hands over its Wi-Fi password each time, so there is nothing to type and nothing to lose. The home Wi-Fi and token stay where they are.
 
 - Joystick: drag from the middle, let go to stop. Three bars: photo or video, zoom, size, speed, center, turn around.
 - Tilt, in the same menu: hold the disc for a second, then tilt the Mosaico to aim.

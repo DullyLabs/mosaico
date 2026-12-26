@@ -14,6 +14,8 @@ TESTS = [
     ("looking", "ble 1 0\nwait 200\n", []),
     ("choosing", "ble 1 2\nwait 200\ntap 240 205\n", ["select 1"]),
     ("confirm", "ble 5 0\nwait 200\n", []),
+    ("connecting", "ble 7 0\nwifi 1\nwait 200\n", []),
+    ("wrong-band", "ble 9 0\nwait 8500\nble 7 0\nwifi 3\nwait 300\n", ["scan"] * 3),
     ("live", READY + "picture\nwait 200\n", []),
     ("live-empty", READY, []),
     ("shutter", READY + "tap 414 364\n", ["shutter"]),

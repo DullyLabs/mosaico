@@ -378,11 +378,12 @@ static void refresh_connect(void) {
     bool gave_up = failed() && (ui.stay || ui.tries >= TRIES), choosing = ble.state == OFT_BLE_SCANNING && ble.choice_count;
     snprintf(words, sizeof words, ui.percent < 0 ? "" : ui.charging ? "Charging %d%%" : "Remote %d%%", ui.percent);
     set_text(ui.battery, words);
-    const char *title = "Connecting\u2026", *detail = "";
-    if (ui.leaving) title = "Switching\u2026";
-    else if (gave_up && ui.stay) title = "Disconnected";
-    else if (gave_up) { title = "Could not connect"; detail = udp.state == OFT_UDP_FAULT ? udp.detail : wifi.state == OFT_NETWORK_FAULT ? "Its Wi-Fi did not answer" : ble.detail; }
-    else if (choosing) title = "Choose your Pocket 3";
+    // Decision: said on every connect, not only after a failure: on 5.8 GHz the Mosaico cannot see the camera, and it looked stuck.
+    const char *title = "Connecting\u2026", *detail = "If it stays here, set the Pocket 3's Wi-Fi Frequency to 2.4 GHz";
+    if (ui.leaving) { title = "Switching\u2026"; detail = ""; }
+    else if (gave_up && ui.stay) { title = "Disconnected"; detail = ""; }
+    else if (gave_up) { title = "Could not connect"; detail = udp.state == OFT_UDP_FAULT ? udp.detail : wifi.state == OFT_NETWORK_FAULT ? "On the Pocket 3, open Settings, Wireless Connection, Wi-Fi Frequency and choose 2.4 GHz" : ble.detail; }
+    else if (choosing) { title = "Choose your Pocket 3"; detail = ""; }
     else if (ble.state == OFT_BLE_SCANNING) { title = "Looking for your Pocket 3"; detail = "Turn it on and keep it near"; }
     else if (ble.state == OFT_BLE_CONFIRM) { title = "Confirm on the Pocket 3"; detail = "Only this first time"; }
     if (ui.missing) detail = "The home remote is not installed";
