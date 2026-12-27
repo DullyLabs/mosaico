@@ -358,6 +358,7 @@ static void close_session(bool fault,const char *detail)
     view.keyframe_pending=false;view.head_limit_mask=0;view.live_enabled=false;view.action_busy=false;
     portEXIT_CRITICAL(&mux);
     state(fault?OFT_UDP_FAULT:OFT_UDP_OFF,detail);
+    oft_video_reset();
 }
 static void keyframe_failed(const char *reason)
 {
@@ -649,7 +650,10 @@ static void manager(void *unused)
                 /* Sample time after the cross-core snapshot: a newer GUI
                    event must not look like a future timestamp and false-fault. */
                 int64_t input_now=esp_timer_get_time();
-                if(input.active||action_pending||now<action_cooldown||setting_tx.active||settings.values.tracking)atomic_store(&moved_us,input_now);
+                if(input.active||action_pending||now<action_cooldown||setting_tx.active||settings.values.tracking){
+                    atomic_store(&moved_us,input_now);
+                    oft_video_on_moving();
+                }
                 bool link_fresh=last_packet_us&&input_now-last_packet_us<=300000;
                 oft_control_tick(&control,&input,!action_pending&&link_fresh,input_now,control_send,NULL);
                 if(control.state==OFT_CONTROL_FAULT)close_session(true,"Input/link watchdog or send fault");

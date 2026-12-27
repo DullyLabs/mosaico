@@ -14,6 +14,8 @@ typedef struct {
 } oft_video_snapshot_t;
 void oft_video_start(void);
 void oft_video_feed(const uint8_t *data,size_t size,int64_t now_us);
+void oft_video_on_moving(void);
+void oft_video_reset(void);
 void oft_video_snapshot(oft_video_snapshot_t *out);
 void oft_video_visible(bool visible);
 /* Returns the generation and zero-copy pointer to the published RGB565 frame

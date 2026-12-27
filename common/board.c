@@ -17,6 +17,7 @@
 #include <esp_system.h>
 #include <esp_timer.h>
 #include <freertos/FreeRTOS.h>
+#include <freertos/semphr.h>
 #include <freertos/task.h>
 #include <i2c_bus.h>
 #include <lvgl.h>
@@ -30,6 +31,8 @@ static esp_lcd_touch_handle_t touch;
 static i2c_master_bus_handle_t bus;
 static bq27220_handle_t gauge;
 static esp_timer_handle_t motor_off;
+static StaticSemaphore_t flush_done_buf;
+static SemaphoreHandle_t flush_done;
 static int64_t awake_us;           // when the panel had left its sleep, or 0
 
 // The rail is active low. Ramped, so that the screen's inrush doesn't pull the small battery down.
@@ -51,12 +54,19 @@ static void rail_on(void) {
 }
 
 static bool flushed(esp_lcd_panel_io_handle_t io, esp_lcd_panel_io_event_data_t *event, void *display) {
-    lv_display_flush_ready(display);
-    return false;
+    BaseType_t woken = pdFALSE;
+    xSemaphoreGiveFromISR(flush_done, &woken);
+    return woken == pdTRUE;
+}
+
+static void flush_wait(lv_display_t *display) {
+    xSemaphoreTake(flush_done, portMAX_DELAY);
 }
 
 static void flush(lv_display_t *display, const lv_area_t *area, uint8_t *pixels) {
-    esp_lcd_panel_draw_bitmap(panel, area->x1, area->y1, area->x2 + 1, area->y2 + 1, pixels);
+    if (esp_lcd_panel_draw_bitmap(panel, area->x1, area->y1, area->x2 + 1, area->y2 + 1, pixels) != ESP_OK) {
+        xSemaphoreGive(flush_done);
+    }
 }
 
 // The panel takes columns in fours and lines in pairs.
@@ -78,6 +88,7 @@ static void screen_init(void) {
     spi_bus_config_t spi = CO5300_PANEL_BUS_QSPI_CONFIG(PIN_LCD_CLK, PIN_LCD_D0, PIN_LCD_D1, PIN_LCD_D2, PIN_LCD_D3, SIZE * LINES * 2);
     ESP_ERROR_CHECK(spi_bus_initialize(LCD_HOST, &spi, SPI_DMA_CH_AUTO));
 
+    flush_done = xSemaphoreCreateBinaryStatic(&flush_done_buf);
     lv_display_t *display = lv_display_create(SIZE, SIZE);
     esp_lcd_panel_io_handle_t io;
     esp_lcd_panel_io_spi_config_t io_config = CO5300_PANEL_IO_QSPI_CONFIG(PIN_LCD_CS, flushed, display);
@@ -100,6 +111,7 @@ static void screen_init(void) {
     lv_display_set_color_format(display, LV_COLOR_FORMAT_RGB565_SWAPPED);
     lv_display_set_buffers(display, heap_caps_malloc(bytes, DRAWN_IN), heap_caps_malloc(bytes, DRAWN_IN), bytes, LV_DISPLAY_RENDER_MODE_PARTIAL);
     lv_display_set_flush_cb(display, flush);
+    lv_display_set_flush_wait_cb(display, flush_wait);
     lv_display_add_event_cb(display, round_area, LV_EVENT_INVALIDATE_AREA, NULL);
 }
 

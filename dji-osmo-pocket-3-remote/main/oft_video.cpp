@@ -27,7 +27,7 @@ static StaticSemaphore_t image_control;
 static SemaphoreHandle_t image_lock;
 static uint8_t *packet_storage;
 static uint8_t unit_storage[UNIT_SLOTS*sizeof(Unit)];
-static std::atomic<bool> accepting{false},reassembly_reset{false},visible{false},left{false},wanted{false};
+static std::atomic<bool> accepting{false},reassembly_reset{false},visible{false},left{false},wanted{false},skipped_p{false};
 static std::atomic<unsigned> epoch{1},queued_bytes{0};
 static portMUX_TYPE mux=portMUX_INITIALIZER_UNLOCKED;
 static struct {
@@ -83,7 +83,9 @@ static bool begin_refresh(unsigned interval_ms)
     return true;
 }
 static void stop_refresh(){refresh_remaining=0;refresh_wait=0;recovering=false;answered=0;oft_udp_cancel_keyframe();}
-extern "C" void oft_video_visible(bool v){if(visible.exchange(v)!=v){left=!v;wake_refresh();}}
+extern "C" void oft_video_visible(bool v){if(visible.exchange(v)!=v){left=!v;if(!v)skipped_p.store(true,std::memory_order_relaxed);wake_refresh();}}
+extern "C" void oft_video_on_moving(void){if(skipped_p.load(std::memory_order_relaxed)&&visible.load(std::memory_order_relaxed))want_idr();}
+extern "C" void oft_video_reset(void){if(!units)return;Unit stop{};xQueueSend(units,&stop,0);}
 
 static TickType_t video_poll(void)
 {
@@ -151,7 +153,55 @@ extern "C" void oft_video_snapshot(oft_video_snapshot_t *out)
 }
 extern "C" void oft_video_feed(const uint8_t *data,size_t size,int64_t at)
 {
-    if(!accepting.load()||!packets||size>1472)return;
+    if(!accepting.load(std::memory_order_relaxed)||!packets||size>1472)return;
+    static uint16_t feed_session;
+    static bool feed_drop,feed_cont,feed_skipping,feed_shown_once;
+    static uint8_t drop_group,drop_next;
+    if(size>=20){
+        uint16_t sess=data[2]|((uint16_t)data[3]<<8);
+        if(sess!=feed_session){feed_session=sess;feed_drop=feed_cont=feed_skipping=feed_shown_once=false;skipped_p.store(false,std::memory_order_relaxed);}
+        unsigned count=data[17]&127,index=2*(data[18]&31)+(data[17]>>7);
+        uint8_t id=data[16];
+        bool shown=visible.load(std::memory_order_relaxed);
+        if(shown)feed_shown_once=true;
+        bool hidden=!shown&&feed_shown_once;
+        bool moving=oft_udp_moving();
+        bool need_all=!hidden&&!feed_skipping&&(answered.load(std::memory_order_relaxed)<=2||moving);
+        if(index==0&&size>36&&!memcmp(data+20,"\0\0\1\xff",4)){
+            uint32_t mask=oft_media_nal_mask(data+36,size-36);
+            bool config=(mask&0x180)!=0,idr=(mask&(1u<<5))!=0,pframe=(mask&(1u<<1))!=0&&!idr;
+            if(hidden){
+                if(!config){
+                    feed_skipping=true;skipped_p.store(true,std::memory_order_relaxed);
+                    feed_drop=true;drop_group=id;feed_cont=(count==63&&size==20+OFT_MEDIA_FRAGMENT_MAX);drop_next=(uint8_t)(id+1);
+                    return;
+                }
+                feed_drop=feed_cont=false;
+            }else if(idr){
+                feed_drop=feed_cont=false;
+                if(moving||answered.load(std::memory_order_relaxed)<=2){
+                    feed_skipping=false;skipped_p.store(false,std::memory_order_relaxed);
+                }
+            }else if(pframe&&!need_all){
+                feed_skipping=true;skipped_p.store(true,std::memory_order_relaxed);
+                if(moving)want_idr();
+                feed_drop=true;drop_group=id;feed_cont=(count==63&&size==20+OFT_MEDIA_FRAGMENT_MAX);drop_next=(uint8_t)(id+1);
+                return;
+            }else{
+                feed_drop=feed_cont=false;
+            }
+        }else if(feed_drop){
+            if(id==drop_group){
+                if(size!=20+OFT_MEDIA_FRAGMENT_MAX)feed_cont=false;
+                return;
+            }
+            if(feed_cont&&id==drop_next){
+                drop_group=id;feed_cont=(count==63&&size==20+OFT_MEDIA_FRAGMENT_MAX);drop_next=(uint8_t)(id+1);
+                return;
+            }
+            feed_drop=feed_cont=false;
+        }
+    }
     Packet p;p.at=at;p.size=(uint16_t)size;memcpy(p.bytes,data,size);
     xQueueSend(packets,&p,0);
 }
@@ -226,7 +276,8 @@ static void decode_worker(void *)
     unsigned shown=0,idr_ms=0,p_ms=0,convert_ms=0,late_ms=0;int64_t counted=0,rested=0;
     bool skipped=false;
     for(;;){
-        if(xQueueReceive(units,&u,decoder?pdMS_TO_TICKS(200):portMAX_DELAY)!=pdTRUE){
+        if(xQueueReceive(units,&u,portMAX_DELAY)!=pdTRUE)continue;
+        if(!u.data){
             oft_udp_snapshot_t s;oft_udp_snapshot(&s);
             if(decoder&&(s.state==OFT_UDP_OFF||s.state==OFT_UDP_FAULT)){
                 decoder->Uninitialize();WelsDestroyDecoder(decoder);decoder=nullptr;skipped=false;
@@ -285,13 +336,14 @@ static void decode_worker(void *)
         if(good&&u.epoch==epoch.load()){
             int64_t convert_start=esp_timer_get_time();convert(planes,info,back);
             convert_ms=(unsigned)((esp_timer_get_time()-convert_start)/1000);
+            unsigned fit_w,fit_h;oft_video_fit(w,h,DW,DH,&fit_w,&fit_h);
             xSemaphoreTake(image_lock,portMAX_DELAY);
+            portENTER_CRITICAL(&mux);state.width=fit_w;state.height=fit_h;portEXIT_CRITICAL(&mux);
             uint16_t *old=published;published=back;back=old;image_generation++;
             uint32_t gen=image_generation;xSemaphoreGive(image_lock);
-            unsigned fit_w,fit_h;oft_video_fit(w,h,DW,DH,&fit_w,&fit_h);
             int64_t done=esp_timer_get_time();shown++;late_ms=(unsigned)((done-u.at)/1000);
             portENTER_CRITICAL(&mux);
-            state.ready=true;state.width=fit_w;state.height=fit_h;state.last_frame_us=done;
+            state.ready=true;state.last_frame_us=done;
             if(u.idr){state.last_idr_generation=gen;state.last_idr_source_us=u.at;}
             portEXIT_CRITICAL(&mux);
             wake_ui();
@@ -330,7 +382,8 @@ static void assembly_worker(void *)
         if(pkt->size<20||pkt->size>sizeof(pkt->bytes)){epoch.fetch_add(1);continue;}
         uint16_t next_session=pkt->bytes[2]|((uint16_t)pkt->bytes[3]<<8);
         if(next_session!=session||(last_packet&&pkt->at-last_packet>2000000)){
-            session=next_session;config_size=0;config_mask=0;epoch.fetch_add(1);oft_media_init(&assembler,g,au,AU_CAP);
+            if(next_session!=session){session=next_session;config_size=0;config_mask=0;}
+            epoch.fetch_add(1);oft_media_init(&assembler,g,au,AU_CAP);
         }
         last_packet=pkt->at;
         if(seen_epoch!=epoch.load()){seen_epoch=epoch.load();synchronized=false;}
@@ -355,7 +408,8 @@ static void assembly_worker(void *)
         if(!synchronized){
             if(((mask|config_mask)&0x180)!=0x180){lost_idr(pkt->at);detail("IDR without SPS/PPS");continue;}
             seen_epoch=epoch.fetch_add(1)+1;
-            Unit obsolete;while(xQueueReceive(units,&obsolete,0)==pdTRUE)release(obsolete);
+            Unit obsolete;bool stop=false;while(xQueueReceive(units,&obsolete,0)==pdTRUE){if(obsolete.data)release(obsolete);else stop=true;}
+            if(stop)oft_video_reset();
             prefix=config_size;
         }
         size_t bytes=prefix+n+64;uint8_t *data=nullptr;
@@ -382,7 +436,7 @@ extern "C" void oft_video_start(void)
     units=xQueueCreateStatic(UNIT_SLOTS,sizeof(Unit),unit_storage,&unit_control);
     bool ok=xTaskCreatePinnedToCoreWithCaps(decode_worker,"oft_decode",24576,nullptr,1,nullptr,1,
         MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT|MALLOC_CAP_DMA)==pdPASS;
-    if(ok)ok=xTaskCreatePinnedToCoreWithCaps(assembly_worker,"oft_assemble",12288,nullptr,4,nullptr,1,
+    if(ok)ok=xTaskCreatePinnedToCoreWithCaps(assembly_worker,"oft_assemble",12288,nullptr,4,nullptr,0,
         MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT|MALLOC_CAP_DMA)==pdPASS;
     if(ok)ok=xTaskCreate(refresh_worker,"oft_refresh",4096,nullptr,1,nullptr)==pdPASS;
     if(!ok)detail("Video worker unavailable");

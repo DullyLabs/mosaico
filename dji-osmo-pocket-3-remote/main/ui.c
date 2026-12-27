@@ -60,6 +60,7 @@ static oft_settings_snapshot_t set;
 static oft_video_snapshot_t video;
 static oft_interval_t run;
 static uint32_t shown;
+static uint16_t shown_w, shown_h;
 static lv_image_dsc_t image;
 
 static void show(page_t page);
@@ -82,8 +83,8 @@ static lv_area_t picture_area(void) {
     return (lv_area_t){x, y, x + video.width - 1, y + video.height - 1};
 }
 static void place_frame(int x, int y, int w, int h) {
-    lv_obj_set_pos(ui.frame, x, y);
-    lv_obj_set_size(ui.frame, w, h);
+    if (lv_obj_get_style_x(ui.frame, 0) != x || lv_obj_get_style_y(ui.frame, 0) != y) lv_obj_set_pos(ui.frame, x, y);
+    if (lv_obj_get_style_width(ui.frame, 0) != w || lv_obj_get_style_height(ui.frame, 0) != h) lv_obj_set_size(ui.frame, w, h);
 }
 
 // A tap tracks what is under the finger, a drag what is in the box it draws.
@@ -171,7 +172,9 @@ static void on_stick(lv_event_t *e) {
         }
     }
     steer(yaw, pitch, down);
-    lv_obj_align(ui.knob, LV_ALIGN_CENTER, x * (STICK - KNOB) / 2, -y * (STICK - KNOB) / 2);
+    int kx = x * (STICK - KNOB) / 2, ky = -y * (STICK - KNOB) / 2;
+    if (lv_obj_get_style_x(ui.knob, 0) != kx || lv_obj_get_style_y(ui.knob, 0) != ky)
+        lv_obj_align(ui.knob, LV_ALIGN_CENTER, kx, ky);
 }
 
 // MARK: - Modes
@@ -218,6 +221,7 @@ static void tap_move(lv_event_t *e) {
 }
 
 static void build_live(void) {
+    shown_w = shown_h = 0;
     build_battery(ui.screen);
     ui.camera = text(ui.screen, &text24, DIM, "");
     lv_obj_set_pos(ui.camera, CORNER_X, CORNER_Y);
@@ -337,7 +341,14 @@ static void refresh_live(void) {
                                             .cf = LV_DRAW_SW_SUPPORT_RGB565_SWAPPED ? LV_COLOR_FORMAT_RGB565_SWAPPED : LV_COLOR_FORMAT_RGB565},
                                  .data_size = OFT_VIDEO_WIDTH * OFT_VIDEO_HEIGHT * 2, .data = (const uint8_t *)pixels};
         if (!shown) lv_image_set_src(ui.picture, &image);
-        lv_obj_invalidate(ui.picture);
+        if (shown && video.width == shown_w && video.height == shown_h) {
+            lv_area_t area = picture_area();
+            lv_obj_invalidate_area(ui.picture, &area);
+        } else {
+            lv_obj_invalidate(ui.picture);
+            shown_w = video.width;
+            shown_h = video.height;
+        }
         shown = next;
     }
     show_if(ui.picture, shown);
