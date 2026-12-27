@@ -75,6 +75,7 @@ Open Settings with BOOT.
 | Setting | What it changes |
 |---|---|
 | Brightness | 5% to 100%, remembered across restarts. |
+| Joystick speed | The top speed, 10% to 100%, remembered across restarts. It starts at 30%, for small corrections. |
 | Hold AI | Photo or video, Turn 180°, Center, or Joystick or tilting (remembered across restarts). |
 | Steer by | Joystick or Tilting. |
 | Gimbal | Mode (Follow, Tilt lock, FPV) and speed (Fast, Normal, Slow). |

@@ -16,6 +16,7 @@
 enum { PICTURE_X = (SIZE - OFT_VIDEO_WIDTH) / 2, PICTURE_Y = 44, STICK = 216, KNOB = 84,
        REST = 12, FULL = 78,            // px from where the finger landed: still, and top speed
        SHUTTER = 100, ICON = 60, NO_ZOOM = 217,                   // the lens position for 1x
+       SPEED = 30,                  // Decision: the joystick starts slow; the camera's own stick does the big moves and this one the small corrections
        EV_SPAN = 3,                 // Decision: exposure stops at +1 and -1, in the camera's thirds: more is never used, and few steps are easier to hit
        LEAST = 32,                  // px of a dragged box: the camera wants 9% of the picture, and less is a tap
        TRIES = 3, RETRY_MS = 2000, SAID_MS = 3000,
@@ -30,7 +31,7 @@ typedef enum { CONNECT, LIVE, MENU, CHOICES, SETTINGS, HOLD_AI, STEER, GIMBAL, A
 
 static struct {
     page_t page, under_settings, under_apps;
-    int brightness, hold_ai;
+    int brightness, speed, hold_ai;
     lv_obj_t *screen, *title, *detail, *retry;
     lv_obj_t *battery, *camera, *recording, *left, *picture, *frame, *stop, *moves[2], *mic, *empty, *note, *note_text, *stick, *knob, *hint, *shutter, *every;
     lv_obj_t *cards[16], *texts[9], *fills[5];
@@ -156,7 +157,7 @@ static void on_stick(lv_event_t *e) {
         if (code == LV_EVENT_PRESSED) { ui.input.gesture++; origin = p; at_edge = false; }
         float dx = p.x - origin.x, dy = origin.y - p.y, far = sqrtf(dx * dx + dy * dy);
         if (far > REST) {
-            float push = fminf(1, (far - REST) / (FULL - REST)), speed = fminf(1, .1201f + .88f * push * push);
+            float push = fminf(1, (far - REST) / (FULL - REST)), speed = fminf(1, .1201f + .88f * push * push * ui.speed / 100);
             yaw = dx / far * speed;
             pitch = dy / far * speed;
             x = dx / far * push;
@@ -747,11 +748,16 @@ static void tap_steer(lv_event_t *e) {
 }
 static void tap_disconnect(lv_event_t *e) { ui.stay = true; oft_udp_stop_interval(); oft_udp_disconnect(); show(ui.under_settings); }
 
-static void drag_brightness(lv_event_t *e) {
-    bool was = ui.dragged;
-    int step = drag(e, 1, 20);
-    if (step > 0) ui.brightness = step * 5;
-    else if (was && !ui.dragged) remember("brightness", ui.brightness);
+static void keep_slider(lv_obj_t *slid) {
+    if (slid == ui.cards[1]) remember("stick_speed", ui.speed);
+    else remember("brightness", ui.brightness);
+}
+static void drag_setting(lv_event_t *e) {
+    lv_obj_t *was = ui.dragged;
+    bool speed = lv_event_get_target_obj(e) == ui.cards[1];
+    int step = drag(e, 1, speed ? 10 : 20);
+    if (step > 0) *(speed ? &ui.speed : &ui.brightness) = step * (speed ? 10 : 5);
+    else if (was && !ui.dragged) keep_slider(was);
 }
 
 static lv_obj_t *row(int slot, int y, int h, const char *name, const char *more, lv_event_cb_t tapped, intptr_t data) {
@@ -763,11 +769,12 @@ static lv_obj_t *row(int slot, int y, int h, const char *name, const char *more,
 
 static void build_settings(void) {
     header("Settings");
-    slider(0, 100, 68, drag_brightness);
-    row(1, 175, 68, "Hold AI", holds[ui.hold_ai], tap_open, HOLD_AI);
-    row(2, 250, 68, "Steer by", "", tap_open, STEER);
-    row(3, 325, 68, "Gimbal", "", tap_open, GIMBAL);
-    row(4, 400, 68, "Disconnect", "", tap_disconnect, 0);
+    slider(0, 100, 68, drag_setting);
+    slider(1, 175, 68, drag_setting);
+    row(2, 250, 68, "Hold AI", holds[ui.hold_ai], tap_open, HOLD_AI);
+    row(3, 325, 68, "Steer by", "", tap_open, STEER);
+    cell(4, EDGE, 400, 228, 68, "Gimbal", tap_open, GIMBAL);
+    cell(5, EDGE + 236, 400, 228, 68, "Disconnect", tap_disconnect, 0);
     build_pill();
 }
 static void refresh_settings(void) {
@@ -775,9 +782,11 @@ static void refresh_settings(void) {
     snprintf(words, sizeof words, "Brightness %d%%", ui.brightness);
     set_text(ui.texts[0], words);
     fill(0, ui.brightness, 5, 100);
-    set_text(ui.texts[2], udp.head_mode ? "Tilting" : "Joystick");
-    set_text(ui.texts[3], set.values.gimbal_valid ? gimbal_names[gimbal()] : "");
-    for (int i = 3; i < 5; i++) set_enabled(ui.cards[i], udp.state == OFT_UDP_READY);
+    snprintf(words, sizeof words, "Joystick speed %d%%", ui.speed);
+    set_text(ui.texts[1], words);
+    fill(1, ui.speed, 10, 100);
+    set_text(ui.texts[3], udp.head_mode ? "Tilting" : "Joystick");
+    for (int i = 4; i < 6; i++) set_enabled(ui.cards[i], udp.state == OFT_UDP_READY);
     refresh_note(news());
 }
 
@@ -874,7 +883,7 @@ static void refresh_page(void) { if (refreshers[ui.page]) refreshers[ui.page]();
 
 static void show(page_t page) {
     let_go();
-    if (ui.dragged && ui.page == SETTINGS) remember("brightness", ui.brightness);
+    if (ui.dragged && ui.page == SETTINGS) keep_slider(ui.dragged);
     ui.dragged = NULL;
     ui.framing = false;
     ui.page = page;
@@ -915,6 +924,7 @@ static void refresh(lv_timer_t *timer) { ui_poll(); }
 
 void ui_init(void) {
     ui.brightness = recall("brightness", 60);
+    ui.speed = recall("stick_speed", SPEED);
     ui.hold_ai = recall("hold_ai", HOLD_MODE);
     if (ui.hold_ai >= HOLD_COUNT) ui.hold_ai = HOLD_MODE;
     show(CONNECT);

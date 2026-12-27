@@ -202,7 +202,7 @@ def main():
         tracked = told(pocket, "track 0.499")
         remote.press_boot(100)
         time.sleep(1)
-        remote.tap(240, 434)
+        remote.tap(356, 434)
         board.check("disconnecting stops the tracking", tracked and told(pocket, "untrack"))
     first = board.log.read_bytes()
     with session("--one-idr", "--wakes") as (remote, _):

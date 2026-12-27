@@ -8,10 +8,10 @@ HERE = Path(__file__).parent
 SHOTS = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else None
 READY = "ble 7 0\nudp 4\nwait 250\n"
 HOME_APP, POCKET3 = "tap 240 155\nwait 150\n", "tap 240 270\nwait 150\n"
-TILTING = "boot\ntap 240 284\nwait 150\ntap 240 351\nwait 150\n"
-DISCONNECT = "boot\ntap 240 434\n"
+TILTING = "boot\ntap 240 359\nwait 150\ntap 240 351\nwait 150\n"
+DISCONNECT = "boot\ntap 356 434\n"
 MENU = READY + "tap 66 364\nwait 150\n"
-GIMBAL = READY + "boot\ntap 240 359\nwait 150\n"
+GIMBAL = READY + "boot\ntap 124 434\nwait 150\n"
 
 PICTURE = READY + "picture\nwait 150\n"
 # The intervalometer: its page from a photo's menu, 5 s and 100 picked there, back to the picture, and the shutter.
@@ -95,7 +95,7 @@ TESTS = [
     ("FPV", GIMBAL + "tap 397 160\n", ["set 30 2 0"]),
     ("gimbal-while-recording", "recording 1\n" + GIMBAL + "tap 397 160\n", []),
     ("gimbal speed while recording", "recording 1\n" + GIMBAL + "tap 80 280\n", ["set 32 0 0"]),
-    ("no gimbal without a camera", "ble 1 0\nwait 200\nboot\ntap 240 359\n", []),
+    ("no gimbal without a camera", "ble 1 0\nwait 200\nboot\ntap 124 434\n", []),
     ("exposure-below", "exposure 8\n" + MENU, []),
     ("time-left", "card 5000\n" + READY + "picture\nwait 200\n", []),
     ("time-recording", "card 7300\nrecorded 754\nrecording 1\n" + READY + "picture\ntrack 420 480 180 320\nwait 200\n", []),
@@ -135,18 +135,20 @@ TESTS = [
     ("settings", READY + "boot\n", []),
     ("settings-dimmed", READY + "boot\npress 240 134\nmove 100 134\nmove 20 134\nrelease\nwait 100\n", ["remember brightness 5"]),
     ("brightest", READY + "boot\ntap 470 134\n", ["remember brightness 100"]),
+    ("joystick speed", READY + "boot\ntap 470 209\nwait 100\n", ["remember stick_speed 100"]),
+    ("joystick speed is kept when BOOT cuts the drag short", READY + "boot\npress 240 209\nmove 100 209\nmove 20 209\nboot\nrelease\n", ["remember stick_speed 10"]),
     ("BOOT again closes Settings", READY + "boot\nboot\ntap 414 364\n", ["shutter"]),
     ("Settings goes back to the menu", MENU + "boot\ntap 50 48\nwait 150\ntap 83 415\n", ["center"]),
-    ("Settings before connecting", "ble 1 2\nwait 200\nboot\ntap 240 434\ntap 50 48\nwait 150\ntap 240 205\n", ["select 1"]),
+    ("Settings before connecting", "ble 1 2\nwait 200\nboot\ntap 356 434\ntap 50 48\nwait 150\ntap 240 205\n", ["select 1"]),
     ("Settings stays when the camera connects", "ble 1 0\nwait 200\nboot\n" + READY + "tap 50 48\nwait 150\ntap 414 364\n", ["shutter"]),
-    ("holds", READY + "boot\ntap 240 209\nwait 150\n", []),
+    ("holds", READY + "boot\ntap 240 284\nwait 150\n", []),
     ("holding AI changes modes", READY + "ai\n", ["set 22 5 0"]),
     ("and back to video", "mode photo\n" + READY + "ai\n", ["set 22 1 0"]),
     ("held-ai-while-recording", "recording 1\n" + READY + "ai\nwait 100\n", []),
     ("holding AI does nothing without a camera", "ble 1 0\nwait 200\nai\n", []),
-    ("holding AI turns around", READY + "boot\ntap 240 209\nwait 150\ntap 240 209\nwait 150\nai\n", ["remember hold_ai 1", "turn 180"]),
-    ("holding AI changes the steering", READY + "boot\ntap 240 209\nwait 150\ntap 240 359\nwait 150\nai\nwait 200\nai\n", ["remember hold_ai 3", "tilt mode 1", "tilt mode 0"]),
-    ("steers", READY + "boot\ntap 240 284\nwait 150\n", []),
+    ("holding AI turns around", READY + "boot\ntap 240 284\nwait 150\ntap 240 209\nwait 150\nai\n", ["remember hold_ai 1", "turn 180"]),
+    ("holding AI changes the steering", READY + "boot\ntap 240 284\nwait 150\ntap 240 359\nwait 150\nai\nwait 200\nai\n", ["remember hold_ai 3", "tilt mode 1", "tilt mode 0"]),
+    ("steers", READY + "boot\ntap 240 359\nwait 150\n", []),
     ("apps over Settings", READY + "boot\nhold\n" + POCKET3 + "tap 50 48\nwait 150\ntap 414 364\n", ["shutter"]),
     ("Settings from the apps", MENU + "hold\nboot\ntap 50 48\nwait 150\ntap 83 415\n", ["center"]),
     ("disconnected", MENU + DISCONNECT + "wait 3000\n", ["disconnect"]),
@@ -186,16 +188,19 @@ def check(test):
 def steering():
     """The stick follows the finger from where it landed, stops at its edge, and lets go on release, on a second page and when the link drops."""
     problems = []
-    def steers(script): return [tuple(line.split()[1:]) for line in run(script) if line.startswith("steer")]
-    pushed = steers(READY + "press 240 362\nmove 300 362\nmove 470 362\nrelease\n")
+    def steers(script, **saved): return [tuple(line.split()[1:]) for line in run(script, **saved) if line.startswith("steer")]
+    push = READY + "press 240 362\nmove 300 362\nmove 470 362\nrelease\n"
+    if (slow := steers(push))[-2][0] != "0.38": problems.append(f"the first top speed: {slow}")
+    if (slower := steers(push, stick_speed="10"))[-2][0] != "0.21": problems.append(f"the lowest top speed: {slower}")
+    pushed = steers(push, stick_speed="100")
     if pushed[0] != ("0.00", "0.00", "on") or pushed[-2][0] != "1.00" or pushed[-1] != ("0.00", "0.00", "off"): problems.append(f"push right: {pushed}")
-    up = steers(READY + "press 240 362\nmove 240 270\nrelease\n")
+    up = steers(READY + "press 240 362\nmove 240 270\nrelease\n", stick_speed="100")
     if not any(y == "1.00" for _, y, _ in up): problems.append(f"push up: {up}")
     corner = steers(READY + "press 170 430\nmove 150 410\nmove 120 380\nrelease\n")
     if corner[0] != ("0.00", "0.00", "on") or any(float(x) > 0 or float(y) < 0 for x, y, _ in corner) or corner[-2][:2] == ("0.00", "0.00"): problems.append(f"up and left from the lower left: {corner}")
     tap = steers(READY + "tap 160 440\n")
     if any(line[:2] != ("0.00", "0.00") for line in tap): problems.append(f"a tap steers: {tap}")
-    twice = steers(READY + "boot\ntap 240 209\nwait 150\ntap 240 359\nwait 150\ntap 50 48\nwait 150\npress 240 362\nmove 300 300\nai\nrelease\nwait 100\npress 250 400\nwait 100\nai\nwait 300\nrelease\n")
+    twice = steers(READY + "boot\ntap 240 284\nwait 150\ntap 240 359\nwait 150\ntap 50 48\nwait 150\npress 240 362\nmove 300 300\nai\nrelease\nwait 100\npress 250 400\nwait 100\nai\nwait 300\nrelease\n")
     off = next(i for i, line in enumerate(twice) if line[2] == "off")
     if any(line[2] == "on" and line[:2] != ("0.00", "0.00") for line in twice[off:]): problems.append(f"steers by itself after tilting: {twice}")
     lost = steers(READY + "press 240 362\nmove 300 362\nudp 5\nwait 300\n")
@@ -229,5 +234,5 @@ with ThreadPoolExecutor(6) as pool:
     problems = [p for p in pool.map(check, TESTS) if p] + stick.result()
 protocol = subprocess.run([HERE / "build/protocol"], capture_output=True, text=True)
 print(protocol.stdout, end="")
-print(*problems, f"{len(TESTS) + 15} screen checks, {len(problems)} failed", sep="\n")
+print(*problems, f"{len(TESTS) + 17} screen checks, {len(problems)} failed", sep="\n")
 sys.exit(bool(problems) or protocol.returncode)
