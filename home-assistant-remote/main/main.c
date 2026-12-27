@@ -1,4 +1,5 @@
 // Powers the screens: awake for seconds, light sleep for a minute, then deep sleep.
+#include "../../common/boot.h"
 #include "../../common/device.h"
 #include "../../common/parts.h"
 #include "../../common/platform.h"
@@ -37,8 +38,7 @@ RTC_DATA_ATTR static home_t saved;
 RTC_DATA_ATTR static settings_t kept;
 RTC_DATA_ATTR static struct { time_t at; int left; } slept;
 static TaskHandle_t ui_task;
-static volatile bool dirty, pressed, boot_pressed;
-static bool boot_waits;                 // for BOOT to be let go or held long enough
+static volatile bool dirty, pressed;
 static bool setting_up;
 static int finger_x, finger_y;
 static bool finger_down;
@@ -53,7 +53,6 @@ void IRAM_ATTR wake_ui_from_isr(void) {
 }
 // Only a level wakes the chip from light sleep, so each interrupt turns itself off until `watch_pins`.
 static void on_button(void *unused) { gpio_intr_disable(PIN_BUTTON); pressed = true; wake_ui_from_isr(); }
-static void on_boot(void *unused) { gpio_intr_disable(PIN_BOOT); boot_pressed = true; wake_ui_from_isr(); }
 static void home_changed(void) { dirty = true; wake_ui(); }
 static uint32_t ticks(void) { return esp_timer_get_time() / 1000; }
 
@@ -67,37 +66,12 @@ static void read_touch(lv_indev_t *indev, lv_indev_data_t *data) {
     data->state = finger_down ? LV_INDEV_STATE_PRESSED : LV_INDEV_STATE_RELEASED;
 }
 
-// Whether both buttons are watched again: not while one is still down. Nor is the touch while a finger is.
+// Whether the AI button is watched again: not while it is still down. Nor is the touch while a finger is.
 static bool watch_pins(void) {
-    bool up = gpio_get_level(PIN_BUTTON), boot_up = gpio_get_level(PIN_BOOT);
+    bool up = gpio_get_level(PIN_BUTTON);
     if (up) gpio_intr_enable(PIN_BUTTON);
-    if (boot_up) gpio_intr_enable(PIN_BOOT);
     if (!finger_down) gpio_intr_enable(PIN_TOUCH);
-    return up && boot_up;
-}
-
-// Decision: a press of BOOT opens Settings and holding it lists the apps.
-static void read_boot(void) {
-    static uint32_t since, up_at, ended;    // `up_at` is 0 while it is down
-    // Its contacts bounce, so what follows a press or a release too soon is still the same one.
-    enum { BOUNCE_MS = 30, APART_MS = 200 };
-    bool down = !gpio_get_level(PIN_BOOT);
-    uint32_t at = ticks();
-    if (boot_pressed) {
-        boot_pressed = false;
-        if (!boot_waits && at - ended > APART_MS) {
-            boot_waits = true;
-            since = at;
-            up_at = 0;
-            lv_display_trigger_activity(NULL);
-        }
-    } else if (down && !boot_waits) ended = at;
-    if (down) up_at = 0; else if (!up_at) up_at = at;
-    if (!boot_waits || (down ? at - since < HOLD_MS : at - up_at < BOUNCE_MS)) return;
-    boot_waits = false;
-    ended = at;
-    lv_indev_wait_release(touch);           // a finger on the glass must not press what the new screen puts under it
-    if ((down ? at : up_at) - since >= HOLD_MS) ui_show_apps(); else ui_show_settings();
+    return up;
 }
 
 static int brightness = -1;             // as the screen has it, -1 when it has forgotten
@@ -195,7 +169,8 @@ static void go_to_sleep(void) {
     down_at = ticks();
     gpio_wakeup_enable(PIN_TOUCH, GPIO_INTR_LOW_LEVEL);
     gpio_wakeup_enable(PIN_BOOT, GPIO_INTR_LOW_LEVEL);
-    pressed = boot_pressed = boot_waits = false;
+    pressed = false;
+    boot_forget();
     lv_display_trigger_activity(NULL);
     battery_due(ticks(), true);
     platform_battery();
@@ -225,13 +200,12 @@ void app_main(void) {
     lv_indev_set_mode(touch, LV_INDEV_MODE_EVENT);
     lv_indev_set_read_cb(touch, read_touch);
     rtc_gpio_deinit(PIN_BUTTON);
-    gpio_config(&(gpio_config_t){.pin_bit_mask = BIT64(PIN_BUTTON) | BIT64(PIN_BOOT), .mode = GPIO_MODE_INPUT, .pull_up_en = true});
+    gpio_config(&(gpio_config_t){.pin_bit_mask = BIT64(PIN_BUTTON), .mode = GPIO_MODE_INPUT, .pull_up_en = true});
     // The touch driver has done this already, unless the touch chip was not found.
     gpio_install_isr_service(0);
     gpio_isr_handler_add(PIN_BUTTON, on_button, NULL);
     gpio_intr_disable(PIN_BUTTON);          // the press that woke it may still be held
-    gpio_isr_handler_add(PIN_BOOT, on_boot, NULL);
-    gpio_intr_disable(PIN_BOOT);
+    boot_start();
     gpio_wakeup_enable(PIN_BUTTON, GPIO_INTR_LOW_LEVEL);
     gpio_wakeup_enable(PIN_BOOT, GPIO_INTR_LOW_LEVEL);
     gpio_wakeup_enable(PIN_TOUCH, GPIO_INTR_LOW_LEVEL);
@@ -254,7 +228,7 @@ void app_main(void) {
         // Only when something else has woken it: this never does.
         if (battery_due(ticks(), false)) platform_battery();
         wifi_poll();
-        read_boot();
+        uint32_t boot_wait = boot_poll();
         lv_indev_read(touch);
         uint32_t next = lv_timer_handler();
         uint32_t idle = lv_display_get_inactive_time(NULL), off = ui_is_setting_up() ? TYPING_MS : ui_settings.off_seconds * 1000, dim = off - DIMMED_MS;
@@ -271,7 +245,7 @@ void app_main(void) {
         if (finger_down) until = LV_MIN(until, took < 16 ? 16 - took : 1);     // 60 frames a second
         if (next < until) until = next;
         if (!watch_pins() && until > 50) until = 50;
-        if (boot_waits && until > 20) until = 20;
+        until = LV_MIN(until, boot_wait);
         ulTaskNotifyTake(pdTRUE, LV_MAX(1, pdMS_TO_TICKS(until)));
     }
 }

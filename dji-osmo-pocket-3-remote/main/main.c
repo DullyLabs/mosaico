@@ -1,4 +1,5 @@
 // Starts the screen, the radios and the live preview, then runs the screens.
+#include "../../common/boot.h"
 #include "../../common/device.h"
 #include "../../common/parts.h"
 #include "../../common/platform.h"
@@ -28,37 +29,31 @@ enum {
 };
 
 static TaskHandle_t ui_task, btn_task;
-static volatile bool ai_held, boot_clicked, boot_held;
+static volatile bool ai_held;
 
 void wake_ui(void) { if (ui_task) xTaskNotifyGive(ui_task); }
 static uint32_t ticks(void) { return esp_timer_get_time() / 1000; }
 
-static void IRAM_ATTR on_btn(void *pin) {
-    gpio_intr_disable((gpio_num_t)(intptr_t)pin);
+static void IRAM_ATTR on_btn(void *unused) {
+    gpio_intr_disable(PIN_BUTTON);
     BaseType_t woken = pdFALSE;
     if (btn_task) vTaskNotifyGiveFromISR(btn_task, &woken);
     portYIELD_FROM_ISR(woken);
 }
 
 // Apart from the screens, as a redraw can outlast a quick press.
-static void watch_buttons(void *unused) {
-    oft_button_filter_t ai = {.blocked = true}, boot = {.blocked = true};      // held since the start, neither counts
+static void watch_button(void *unused) {
+    oft_button_filter_t ai = {.blocked = true};     // held since the start, it doesn't count
     for (;;) {
         int64_t now = esp_timer_get_time();
-        bool ai_down = !gpio_get_level(PIN_BUTTON), boot_down = !gpio_get_level(PIN_BOOT);
-        switch (oft_button_step(&ai, ai_down, now)) {
+        bool down = !gpio_get_level(PIN_BUTTON);
+        switch (oft_button_step(&ai, down, now)) {
         case OFT_BUTTON_CLICK: oft_udp_shutter(now); break;
         case OFT_BUTTON_HELD: ai_held = true; wake_ui(); break;
         default: break;
         }
-        switch (oft_button_step(&boot, boot_down, now)) {
-        case OFT_BUTTON_CLICK: boot_clicked = true; wake_ui(); break;
-        case OFT_BUTTON_HELD: boot_held = true; wake_ui(); break;
-        default: break;
-        }
-        if (!ai_down && !boot_down && !ai.down && !boot.down && !ai.pressed && !boot.pressed && !ai.blocked && !boot.blocked) {
+        if (!down && !ai.down && !ai.pressed && !ai.blocked) {
             gpio_intr_enable(PIN_BUTTON);
-            gpio_intr_enable(PIN_BOOT);
             ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
         } else vTaskDelay(pdMS_TO_TICKS(10));
     }
@@ -104,12 +99,11 @@ void app_main(void) {
     lv_tick_set_cb(ticks);
     board_init();
     rtc_gpio_deinit(PIN_BUTTON);
-    gpio_config(&(gpio_config_t){.pin_bit_mask = BIT64(PIN_BUTTON) | BIT64(PIN_BOOT), .mode = GPIO_MODE_INPUT, .pull_up_en = true, .intr_type = GPIO_INTR_LOW_LEVEL});
+    gpio_config(&(gpio_config_t){.pin_bit_mask = BIT64(PIN_BUTTON), .mode = GPIO_MODE_INPUT, .pull_up_en = true, .intr_type = GPIO_INTR_LOW_LEVEL});
     gpio_install_isr_service(0);
-    gpio_isr_handler_add(PIN_BUTTON, on_btn, (void *)(intptr_t)PIN_BUTTON);
-    gpio_isr_handler_add(PIN_BOOT, on_btn, (void *)(intptr_t)PIN_BOOT);
+    gpio_isr_handler_add(PIN_BUTTON, on_btn, NULL);
     gpio_intr_disable(PIN_BUTTON);
-    gpio_intr_disable(PIN_BOOT);
+    boot_start();
     ui_init();
     board_screen_on();
     board_brightness(brightness = ui_brightness());
@@ -124,13 +118,12 @@ void app_main(void) {
     if (!error) oft_video_start();
     oft_motion_start();
     if (error) ESP_LOGE("pocket3", "start: 0x%x", error);
-    xTaskCreatePinnedToCore(watch_buttons, "buttons", 3072, NULL, 5, &btn_task, 0);
+    xTaskCreatePinnedToCore(watch_button, "button", 3072, NULL, 5, &btn_task, 0);
 
     vTaskPrioritySet(NULL, 3);          // above decoding: a late screen lets go of the gimbal
     for (;;) {
         if (battery_due(ticks(), false)) platform_battery();
-        if (boot_held) { boot_held = false; ui_show_apps(); }
-        if (boot_clicked) { boot_clicked = false; ui_show_settings(); }
+        uint32_t boot_wait = boot_poll();
         if (ai_held) { ai_held = false; ui_held_ai(); }
         lv_indev_read(touch);
         oft_video_lock();
@@ -141,7 +134,7 @@ void app_main(void) {
         int wanted = idle < DIM_MS ? ui_brightness() : LV_MIN(DIMMED, ui_brightness());
         if (wanted != brightness) board_brightness(brightness = wanted);
         if (idle >= OFF_MS && !ui_is_connected()) { board_screen_off(); oft_motion_stop(); board_deep_sleep(); }
-        uint32_t wait = next;
+        uint32_t wait = LV_MIN(next, boot_wait);
         if (touch_is_active() && wait > 20) wait = 20;
         ulTaskNotifyTake(pdTRUE, LV_MAX(1, pdMS_TO_TICKS(wait)));
     }

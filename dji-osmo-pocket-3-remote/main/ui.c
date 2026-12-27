@@ -875,8 +875,6 @@ static page_t base(void) { page_t page = ui.page == APPS ? ui.under_apps : ui.pa
 void ui_show_settings(void) {
     if (ui.leaving) return;
     platform_tick();
-    lv_display_trigger_activity(NULL);
-    lv_indev_wait_release(lv_indev_get_next(NULL));
     bool open = ui.page >= SETTINGS && ui.page != APPS;
     page_t under = base();
     ui.under_settings = under;
@@ -900,8 +898,6 @@ static void build_apps(void) { apps_build(ui.screen, 1, back, pick_app); }
 void ui_show_apps(void) {
     if (ui.page == APPS) return;
     platform_tick();
-    lv_display_trigger_activity(NULL);
-    lv_indev_wait_release(lv_indev_get_next(NULL));
     ui.under_apps = ui.page;
     show(APPS);
 }

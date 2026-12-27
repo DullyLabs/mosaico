@@ -100,7 +100,7 @@ For the camera emulator test against a pretend Pocket 3, see the [Pocket 3 remot
 |---|---|
 | [`home-assistant-remote/`](home-assistant-remote/README.md) | Home Assistant remote app and simulator. |
 | [`dji-osmo-pocket-3-remote/`](dji-osmo-pocket-3-remote/README.md) | DJI Osmo Pocket 3 remote app, protocol tests and emulator camera check. |
-| [`common/`](common) | Shared board code (screen, touch, battery gauge and app switch in `board.c`), battery readings (`battery.c`), app list (`apps.c`), drawing parts, fonts, LVGL settings, flash layout (`partitions.csv`) and emulator runner (`sim/board.py`). |
+| [`common/`](common) | Shared board code (screen, touch, battery gauge and app switch in `board.c`), battery readings (`battery.c`), the BOOT button (`boot.c`, with what an app must do to change it in `boot.h`), app list (`apps.c`), drawing parts, fonts, LVGL settings, flash layout (`partitions.csv`) and emulator runner (`sim/board.py`). |
 | [`flash.py`](flash.py) | Installs one built app or both, and the Home Assistant token, over USB-C. |
 
 ## License
