@@ -46,7 +46,6 @@ class Camera(asyncio.DatagramProtocol):
         self.photos = 0
         self.box, self.tag, self.tracked = None, bytes(2), 0
         self.mode, self.recording, self.video, self.panorama = 1, False, b"\x10\3", 5
-        self.audio = bytes([0xC0, 4, 0x1D, 5, 0, 0, 0, 0, 16, 0, 0, 0, 0, 1, 1, 1, 50, 0x90, 0, 0, 0, 0, 0x90, 0, 0, 0, 0])      # as a real one with a DJI Mic 2
 
     def next_clip(self): self.clips.append(self.clips.pop(0))
     def fail_twice(self): self.failing = 2
@@ -165,12 +164,6 @@ class Camera(asyncio.DatagramProtocol):
             print("track " + " ".join(f"{n:.3f}" for n in self.box) if self.box else "untrack", flush=True)
             self.tracked += 1
             if self.tracked > 1: self.tell(1, 0x80, 2, 0xA6, b"\0", number)     # the first answer gets lost
-        elif (receiver, group, command) == (1, 2, 0xA0): self.tell(1, 0x80, 2, 0xA0, b"\0" + self.audio, number)
-        elif (receiver, group, command) == (1, 2, 0x9F):
-            changed = [i for i in range(27) if payload[i] != self.audio[i]]
-            self.audio = payload
-            print("microphone", struct.unpack_from("b", payload, 19)[0], changed, flush=True)
-            self.tell(1, 0x80, 2, 0x9F, b"\0", number)
         elif (receiver, group) == (1, 2) and command in (0xE1, 0x18, 0x6E, 1, 2): self.tell(1, 0x80, 2, command, self.set_mode(command, payload), number)
         elif (receiver, group, command) == (0x28, 0, 0x99):
             name = payload[15:15 + payload[13]]

@@ -30,7 +30,7 @@ def build_flash(app=0, alone=False):
     for at, data in [*images(apps[:1] if alone else apps, True, "build-emulator"), (NVS, (work / "nvs.bin").read_bytes())]: image[at:at + len(data)] = data
     flash.write_bytes(image)
     board = json.loads((EMULATOR / "mosaico/board.json").read_text())
-    board["parts"]["boot"] = {"module": "pushbutton.wasm", "pins": {"A": 61}}
+    for name, pin in ("boot", 61), ("ai", 7): board["parts"][name] = {"module": "pushbutton.wasm", "pins": {"A": pin}}
     for part in board["parts"].values(): part["module"] = str(EMULATOR / "mosaico" / part["module"])
     (work / "board.json").write_text(json.dumps(board))
 
@@ -73,9 +73,9 @@ class Board:
 
     def tap(self, x, y): self.ask(f"part touch input tap:{x},{y}")
 
-    def press_boot(self, ms):
-        self.ask("part boot input press")
-        self.ask(f"part boot input release after {ms}")
+    def press_boot(self, ms, button="boot"):
+        self.ask(f"part {button} input press")
+        self.ask(f"part {button} input release after {ms}")
         while self.ask("part pending") != "ok 0": time.sleep(.1)
         time.sleep(1)
 

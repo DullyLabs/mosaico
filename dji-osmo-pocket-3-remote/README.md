@@ -32,7 +32,7 @@ Shared buttons (POWER, holding BOOT for apps, waking with AI) are in the [main R
 
 | Button | Action |
 |---|---|
-| AI (short press) | Same as the shutter. |
+| AI (short press) | Same as the shutter, on any page. |
 | AI (held) | Switches between photo and video, or runs what you picked under Hold AI in Settings. |
 | BOOT (short press) | Opens or closes Settings. |
 
@@ -46,7 +46,6 @@ Shared buttons (POWER, holding BOOT for apps, waking with AI) are in the [main R
 | Joystick (default) | Put a finger anywhere on the circle and drag; further is faster, and letting go stops. |
 | Tilting (Settings) | Hold a finger on the circle for a second, then tilt the Mosaico to aim. Let go to stop. |
 | Shutter (bottom right) | Starts or stops a recording or timelapse, or takes a photo or panorama. With an interval set, starts or stops a run of photos, and shows the interval below. The recording time, or the number of photos taken, is above it. |
-| Microphone (below the shutter) | Mutes or unmutes the camera, except while recording. Video and slow motion only. |
 | Three bars (bottom left) | Opens the camera menu. |
 
 Swipe right to go back from any menu or settings page.
@@ -60,7 +59,6 @@ Open with the three-bar button on the live screen. The camera remembers what you
 | Mode | All | Icons: video, photo, slow motion, timelapse, panorama |
 | Zoom | Video, photo (when available) | Slider |
 | Exposure | All | Slider (-1.0 to +1.0) |
-| Microphone volume | Video, slow motion (not while recording) | Slider |
 | Size | Video | Resolutions reported by the camera |
 | Frame rate | Video | Frame rates for the chosen size |
 | Size, frame rate | Slow motion | 4K at 100 or 120 fps, 2.7K at 120, 1080p at 120 or 240 |
@@ -87,7 +85,6 @@ Open Settings with BOOT.
 
 ## Limits
 
-- Slow motion, timelapse and panorama: tested only against the pretend camera so far.
 - Slow motion: choose it on the camera's own screen once, with the Mosaico connected. The Mosaico then remembers it, and the icon works.
 - Timelapse: the menu shows the interval and length; change them on the camera.
 - Panorama: steering, Center and Turn 180° wait until it is done.

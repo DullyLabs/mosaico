@@ -56,6 +56,12 @@ Hold BOOT in either app to open the list of apps, then tap one. Turning the Mosa
 
 A touch does not wake the screen. See each app's README for what AI does while the screen is on and what is in Settings.
 
+## Battery
+
+Tap the battery in either app for the current and the time left, or the time until full. The time comes from how fast the charge changed over the last minutes in that app, so it appears after about 4 minutes of use and a change of 4 mAh.
+
+Both apps save a gauge reading every 30 seconds of use, and never wake the Mosaico for it. The last 4,000 or so stay in flash, also when it is off. The home remote [sends them to Home Assistant](home-assistant-remote/README.md#battery-readings-in-home-assistant). Install this the first time with `./flash.py` without an app name: it needs the new flash layout.
+
 ## Developer details
 
 Both apps are written in C with LVGL and ESP-IDF 6.1.1.
@@ -94,7 +100,7 @@ For the camera emulator test against a pretend Pocket 3, see the [Pocket 3 remot
 |---|---|
 | [`home-assistant-remote/`](home-assistant-remote/README.md) | Home Assistant remote app and simulator. |
 | [`dji-osmo-pocket-3-remote/`](dji-osmo-pocket-3-remote/README.md) | DJI Osmo Pocket 3 remote app, protocol tests and emulator camera check. |
-| [`common/`](common) | Shared board code (screen, touch, battery gauge and app switch in `board.c`), app list (`apps.c`), drawing parts, fonts, LVGL settings, flash layout (`partitions.csv`) and emulator runner (`sim/board.py`). |
+| [`common/`](common) | Shared board code (screen, touch, battery gauge and app switch in `board.c`), battery readings (`battery.c`), app list (`apps.c`), drawing parts, fonts, LVGL settings, flash layout (`partitions.csv`) and emulator runner (`sim/board.py`). |
 | [`flash.py`](flash.py) | Installs one built app or both, and the Home Assistant token, over USB-C. |
 
 ## License

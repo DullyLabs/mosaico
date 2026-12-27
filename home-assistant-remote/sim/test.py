@@ -15,6 +15,8 @@ FRESH = "home\nnetwork 0\nnetwork 1\nwait 200\n"   # reads what `set` changed
 DAY, NIGHT = "hour 14\n" + FRESH + SETTINGS, "hour 22\n" + FRESH + SETTINGS
 CHANGED = DAY + "tap 460 170\ntap 300 306\ntap 240 426\n"
 
+WAKES = "network 0\nnetwork 1\nwait 400\n"          # reads the home, and sends what waits
+
 # name, script, the exact calls (each light has its own connection, so only the order within one counts), and what `view` must hold
 TESTS = [
     ("home light power turns both off", "tap 388 150\nwait 400\n", [f"light/turn_off {{{MAIN}}}", f"light/turn_off {{{SIDE}}}"], ["light0 on=0", "light1 on=0"]),
@@ -106,6 +108,14 @@ TESTS = [
     ("the list goes back to the password", "wifi\nwait 50\ntap 240 140\nhold\n" + HOME_APP + "tap 440 440\n", [], ["join Example with"]),
     ("the list stays when the Wi-Fi joins", "wifi\nhold\nhome\n" + POCKET3, [], ["switch app 1"]),
     ("and then goes back to Home", "wifi\nhold\nhome\n" + HOME_APP + "tap 388 370\nwait 400\n", AC_OFF, ["ac mode=0"]),
+    ("battery readings wait for 24, then go as one", "drain -100 690\n" + WAKES + "readings\ndrain -100 60\n" + WAKES + "readings\n", [],
+     ["readings taken 0, waiting 23\n", "readings taken 24, waiting 1\n", '{"clock":', '"readings":[[0,1800000001,0,-100,3800,52,81,0,60,255],[1,1800000031,']),
+    ("a long backlog goes in lots, one with each reading of the home", "drain -10 3000\n" + WAKES + "readings\n" + WAKES + WAKES + WAKES + WAKES + "readings\n", [], ["taken 24, waiting 76\n", "taken 96, waiting 4\n"]),
+    ("readings that fail are kept, and sent again only after the next sleep", "refuse 503\ndrain -10 900\n" + WAKES + "readings\n" + WAKES + "readings\nrefuse 0\npause\nwait 400\nreadings\n", [],
+     ["waiting 30\n{", "waiting 30\nreadings taken 24, waiting 6\n", "link=1"]),
+    ("nor even then when the token may not", "refuse 401\ndrain -10 900\n" + WAKES + "readings\npause\nwait 400\nreadings\n", [], ["waiting 30\n{", "waiting 30\nlight0", "link=1"]),
+    ("readings hold up no change", "drain -10 900\ndelay 300\nnetwork 0\nnetwork 1\nwait 450\ntap 388 370\nwait 1500\nreadings\n", AC_OFF, ["ac mode=0", "taken 24"]),
+    ("a tap on the clock opens nothing", "hour 14\n" + FRESH + "tap 60 22\nwait 100\ntap 388 370\nwait 400\n", AC_OFF, ["ac mode=0"]),
     ("a change elsewhere shows", "set M off|0|-|0|0|0\nwait 10500\n", [], ["light0 on=0"]),
 ]
 DRAG = LIGHTS + "tap 350 425\npress 20 170\n" + "".join(f"move {x} 170\n" for x in range(24, 460, 6)) + "release\nwait 700\n"
@@ -120,7 +130,7 @@ def simulate(script):
     return sorted(calls.splitlines(), key=lane), said + "light0" + view
 
 
-failed = 0
+failed = subprocess.run([HERE / "build/battery"]).returncode
 with ThreadPoolExecutor(40) as pool:
     results = list(pool.map(simulate, [t[1] for t in TESTS] + [DRAG]))
 for (name, _, want, holds), (calls, view) in zip(TESTS, results):

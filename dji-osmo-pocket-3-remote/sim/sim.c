@@ -1,5 +1,5 @@
 // Runs the Pocket 3 screens on a Mac against a pretend camera, driven by lines on stdin: those of ../../common/sim/screen.h, and
-//   ble STATE CHOICES | wifi STATE | udp STATE | mode video|photo|slow|timelapse|panorama | slowed (it has shown slow motion before) | speed SIZE RATE (slow motion's, in the camera's numbers) | lapse TENTHS SECONDS | taking 0|1 (a panorama) | portrait 0|1 | square | exposure EV | recording 0|1 | tilt CALIBRATED TRACKING | limit MASK | picture | said WORDS | battery PERCENT CHARGING | drain MILLIAMPS SECONDS | track X Y W H (thousandths) | untrack | mic GAIN | muted | card SECONDS-LEFT | recorded SECONDS | hold | boot | ai (held) | button (AI pressed) | taken N
+//   ble STATE CHOICES | wifi STATE | udp STATE | mode video|photo|slow|timelapse|panorama | slowed (it has shown slow motion before) | speed SIZE RATE (slow motion's, in the camera's numbers) | lapse TENTHS SECONDS | taking 0|1 (a panorama) | portrait 0|1 | square | exposure EV | recording 0|1 | tilt CALIBRATED TRACKING | limit MASK | picture | said WORDS | battery PERCENT CHARGING | drain MILLIAMPS SECONDS | track X Y W H (thousandths) | untrack | card SECONDS-LEFT | recorded SECONDS | hold | boot | ai (held) | button (AI pressed) | taken N
 #include "../../common/platform.h"
 #include "../../common/sim/battery.h"
 #include "../../common/sim/screen.h"
@@ -161,8 +161,6 @@ int main(void) {
             set.values.box = (oft_box_t){a, b, w, h};
             set.values.box_us = esp_timer_get_time();
         } else if (!strcmp(word, "untrack")) set.values.tracking = false;
-        else if (!strcmp(word, "mic")) { set.values.mic_valid = true; set.values.mic = a; }
-        else if (!strcmp(word, "muted")) set.values.mic_muted = true;
         else if (!strcmp(word, "card")) { udp.camera.card = true; udp.camera.left_s = a; }
         else if (!strcmp(word, "recorded")) udp.camera.recorded_s = a;
         else if (!strcmp(word, "recording")) udp.camera.recording = a;

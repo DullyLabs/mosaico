@@ -52,6 +52,7 @@ static void test_button_click_hold_and_bounce(void)
     STEP(OFT_BUTTON_NONE,true,2499);STEP(OFT_BUTTON_HELD,true,2500);STEP(OFT_BUTTON_NONE,true,4000);
     STEP(OFT_BUTTON_NONE,false,4100);STEP(OFT_BUTTON_NONE,false,4200);
     STEP(OFT_BUTTON_NONE,true,5000);STEP(OFT_BUTTON_NONE,false,5030);STEP(OFT_BUTTON_NONE,false,5100);
+    STEP(OFT_BUTTON_NONE,true,6000);STEP(OFT_BUTTON_NONE,true,6010);STEP(OFT_BUTTON_NONE,false,6020);STEP(OFT_BUTTON_CLICK,false,6060);    // a quick tap
     #undef STEP
 }
 static void test_shutter_reply_timeout_and_policy(void)

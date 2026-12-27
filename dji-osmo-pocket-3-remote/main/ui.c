@@ -33,7 +33,7 @@ static struct {
     page_t page, under_settings, under_apps;
     int brightness, speed, hold_ai;
     lv_obj_t *screen, *title, *detail, *retry;
-    lv_obj_t *battery, *camera, *recording, *left, *picture, *frame, *stop, *moves[2], *mic, *empty, *note, *note_text, *stick, *knob, *hint, *shutter, *every;
+    lv_obj_t *battery, *camera, *recording, *left, *picture, *frame, *stop, *moves[2], *empty, *note, *note_text, *stick, *knob, *hint, *shutter, *every;
     lv_obj_t *cards[16], *texts[9], *fills[5];
     struct { oft_setting_action_t action; int a, b; } offers[9];       // a choice page's
     int offered, choosing;
@@ -41,7 +41,8 @@ static struct {
     lv_obj_t *dragged;
     bool charging, detailed, active, framing;
     char detail_words[40];
-    int sliders, contents;             // what the menu was built for
+    int contents;                      // what the menu was built for
+    bool zooms;
     // Connecting again by itself, unless told to disconnect.
     bool stay, leaving;
     int tries, next_app;
@@ -216,7 +217,6 @@ static lv_obj_t *icon(int x, int y, int size, const char *name, lv_event_cb_t ta
 static void tap_move(lv_event_t *e) {
     if (oft_udp_action((intptr_t)lv_event_get_user_data(e)) && ui.page != LIVE) show(LIVE);
 }
-static void tap_mic(lv_event_t *e) { oft_udp_setting(OFT_SET_MUTE, !set.values.mic_muted, 0); }
 
 // Both main pages have it in the corner. A tap says how long it lasts.
 static void tap_battery(lv_event_t *e) {
@@ -277,7 +277,6 @@ static void build_live(void) {
     lv_obj_center(ui.shutter);
     lv_obj_center(text(ui.shutter, &icons32, TEXT, ""));
     ui.recording = centered(&text30, SIZE - 32 - SHUTTER, 268, SHUTTER + 32);
-    ui.mic = icon(SIZE - 16 - (SHUTTER + 52) / 2, 420, 52, ICON_MIC, tap_mic, 0);
     ui.every = centered(&text30, SIZE - 16 - SHUTTER, 429, SHUTTER);
 }
 
@@ -333,11 +332,6 @@ static void refresh_live(void) {
     if (lv_obj_get_style_text_font(ui.recording, 0) != font) lv_obj_set_style_text_font(ui.recording, font, 0);
     set_text_color(ui.recording, RECORD);
     for (int i = 0; i < 2; i++) set_enabled(ui.moves[i], !udp.action_busy && !udp.panorama);
-    bool muted = set.values.mic_muted;
-    show_if(ui.mic, fresh && films() && set.values.mic_valid);
-    set_enabled(ui.mic, !recording);
-    set_text(lv_obj_get_child(ui.mic, 0), muted ? ICON_MUTED : ICON_MIC);
-    set_text_color(lv_obj_get_child(ui.mic, 0), muted ? BAD : TEXT);
     snprintf(words, sizeof words, !fresh || !films() || !udp.camera.card ? "" : left < 6000 ? "%d\nmin\nleft" : left < 36000 ? "%dh%02d\nleft" : "%dh\nleft", left < 6000 ? left / 60 : left / 3600, left / 60 % 60);
     set_text(ui.left, words);
     set_text_color(ui.left, left < 300 ? BAD : DIM);
@@ -434,13 +428,6 @@ static void drag_exposure(lv_event_t *e) {
     int ev = drag(e, OFT_EV_ZERO - EV_SPAN, OFT_EV_ZERO + EV_SPAN);
     if (ev < 0 || (!first && ev == ui.value)) return;
     oft_udp_setting(OFT_SET_EV, ui.value = ev, 0);
-}
-
-static void drag_mic(lv_event_t *e) {
-    bool first = !ui.dragged;
-    int gain = drag(e, 0, 2 * OFT_MIC_ZERO);
-    if (gain < 0 || (!first && gain == ui.value)) return;
-    oft_udp_setting(OFT_SET_MIC, ui.value = gain, 0);
 }
 
 static void slider(int slot, int y, int h, lv_event_cb_t dragged) {
@@ -606,16 +593,14 @@ static void build_choices(void) {
     }
 }
 
-enum { ZOOM_SLOT, EXPOSURE_SLOT, MIC_SLOT, MODE_SLOT };
+enum { ZOOM_SLOT, EXPOSURE_SLOT, MODE_SLOT };
 static lv_obj_t *menu_values[4], *menu_cells[6], *lapse;
 
-// Which sliders the camera has now.
-typedef enum { ZOOMS = 1, HEARS = 2 } sliders_t;
-static int sliders(void) { return (widest_zoom() > NO_ZOOM && set.values.lens_valid ? ZOOMS : 0) | (films() && set.values.mic_valid ? HEARS : 0); }
+static bool zooms(void) { return widest_zoom() > NO_ZOOM && set.values.lens_valid; }
 // All that decides what is on the menu.
 static int contents(void) {
     const choice_t *list;
-    return sliders() | choices(&list) << 2 | udp.camera.mode << 5;
+    return zooms() | choices(&list) << 1 | udp.camera.mode << 4;
 }
 
 // Read only: the survey could not name every byte of the command that changes it.
@@ -638,11 +623,10 @@ static void build_menu(void) {
     }
     int y = TOP;
     ui.contents = contents();
-    ui.sliders = sliders();
-    if (ui.sliders & ZOOMS) { slider(ZOOM_SLOT, y, 60, drag_zoom); y += 68; }
+    if ((ui.zooms = zooms())) { slider(ZOOM_SLOT, y, 60, drag_zoom); y += 68; }
     slider(EXPOSURE_SLOT, y, 60, drag_exposure);
     y += 68;
-    if (ui.sliders & HEARS) { slider(MIC_SLOT, y, 60, drag_mic); y += 68; }
+    // Decision: no microphone controls, as a DJI Mic uses the Mosaico's 2.4 GHz band and the two can't be used together
     const choice_t *list;
     int count = choices(&list), across = count == 4 ? 2 : count, rows = count == 4 ? 3 : 2, h = (SIZE - EDGE - y - 8 * (rows - 1)) / rows;
     lapse = centered(&text24, EDGE, y + h / 2 - 30, WIDE);
@@ -669,7 +653,7 @@ static void refresh_menu(void) {
         set_enabled(ui.cards[MODE_SLOT + i], can);
     }
     char words[32];
-    if (ui.sliders & ZOOMS) {
+    if (ui.zooms) {
         int widest = widest_zoom(), zoom = ui.dragged == ui.cards[ZOOM_SLOT] ? ui.value : s->lens;
         snprintf(words, sizeof words, "Zoom %d.%dx", zoom / NO_ZOOM, zoom % NO_ZOOM * 10 / NO_ZOOM);
         set_text(ui.texts[ZOOM_SLOT], words);
@@ -680,15 +664,8 @@ static void refresh_menu(void) {
     snprintf(words, sizeof words, !dragged && !s->ev_valid ? "Exposure" : "Exposure %s%d.%d", ev > OFT_EV_ZERO ? "+" : ev < OFT_EV_ZERO ? "\u2013" : "", tenths / 10, tenths % 10);
     set_text(ui.texts[EXPOSURE_SLOT], words);
     fill(EXPOSURE_SLOT, ev, OFT_EV_ZERO - EV_SPAN, OFT_EV_ZERO + EV_SPAN);
-    if (ui.sliders & HEARS) {
-        int gain = ui.dragged == ui.cards[MIC_SLOT] ? ui.value - OFT_MIC_ZERO : s->mic;
-        snprintf(words, sizeof words, s->mic_muted ? "Microphone muted" : "Microphone %s%d dB", gain > 0 ? "+" : gain < 0 ? "\u2013" : "", abs(gain));
-        set_text(ui.texts[MIC_SLOT], words);
-        fill(MIC_SLOT, gain, -OFT_MIC_ZERO, OFT_MIC_ZERO);
-        set_enabled(ui.cards[MIC_SLOT], !udp.camera.recording);
-    }
     const choice_t *list;
-    int count = ui.contents >> 2 & 7;        // what was built, as a finger on a slider keeps the old menu
+    int count = ui.contents >> 1 & 7;        // what was built, as a finger on a slider keeps the old menu
     if (ui.contents == contents()) for (choices(&list); count--;) {
         set_text(menu_values[count], chosen(list[count]));
         set_enabled(menu_cells[count], choosable(list[count]));

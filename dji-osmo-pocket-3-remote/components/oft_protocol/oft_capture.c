@@ -30,7 +30,7 @@ oft_shutter_action_t oft_capture_select(oft_camera_state_t s,int64_t now)
 oft_button_event_t oft_button_step(oft_button_filter_t *s,bool down,int64_t now)
 {
     if(down!=s->down){s->down=down;s->changed_us=now;return OFT_BUTTON_NONE;}
-    if(now<s->changed_us||now-s->changed_us<40000)return OFT_BUTTON_NONE;
+    if(now<s->changed_us||now-s->changed_us<(down?5000:40000))return OFT_BUTTON_NONE;
     if(!down){bool click=s->pressed;s->pressed=s->blocked=false;return click?OFT_BUTTON_CLICK:OFT_BUTTON_NONE;}
     if(s->blocked)return OFT_BUTTON_NONE;
     if(!s->pressed){s->pressed=true;s->since_us=s->changed_us;}
