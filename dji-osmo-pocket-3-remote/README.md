@@ -26,7 +26,7 @@ The camera hands over its Wi-Fi password each time, so there is nothing to type.
 
 ## Using it
 
-Shared buttons (POWER, holding BOOT for apps, waking with AI) are in the [main README](../README.md#buttons). Without a camera connected, the Mosaico sleeps after three minutes, unless a run of photos is under way: that waits ten minutes for the camera to come back.
+Shared buttons (POWER, holding BOOT for apps, waking with AI) are in the [main README](../README.md#buttons). The screen dims after 15 seconds without a touch. Without a camera connected, the Mosaico sleeps after three minutes, unless a run of photos is under way: that waits ten minutes for the camera to come back.
 
 ### Buttons
 

@@ -24,7 +24,7 @@
 
 enum {
     DIMMED = 25,                // percent, at most
-    DIM_MS = 60000,
+    DIM_MS = 15000,             // Decision: this soon, as asked, to save the battery
     OFF_MS = 180000,            // without a camera; with one the picture stays
 };
 
