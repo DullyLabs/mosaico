@@ -8,7 +8,7 @@ from pathlib import Path
 
 APPS = Path(__file__).resolve().parents[2]
 sys.path.append(str(APPS))
-from flash import images
+from flash import APPS as BUILT, images
 EMULATOR = Path(sys.argv[1]).resolve()
 PICTURES = Path(sys.argv[2]).resolve() if len(sys.argv) > 2 else None
 SIZE, NVS, NVS_SIZE = 480, 0x9000, 0x6000
@@ -25,7 +25,8 @@ def build_flash(app=0, alone=False):
     idf = Path(os.environ["IDF_PATH"])
     subprocess.run([Path(os.environ["IDF_PYTHON_ENV_PATH"], "bin/python"), idf / "components/nvs_flash/nvs_partition_generator/nvs_partition_gen.py", "generate", work / "nvs.csv", work / "nvs.bin", hex(NVS_SIZE)],
                    check=True, stdout=subprocess.DEVNULL)
-    apps = ["pocket3", "home"] if app else ["home", "pocket3"]
+    apps = list(BUILT)
+    apps.insert(0, apps.pop(app))
     image = bytearray((b"\xa5" if alone else b"\xff") * 0x1000000)
     for at, data in [*images(apps[:1] if alone else apps, True, "build-emulator"), (NVS, (work / "nvs.bin").read_bytes())]: image[at:at + len(data)] = data
     flash.write_bytes(image)
@@ -48,7 +49,7 @@ class Board:
 
     def __enter__(self):
         self.out = open(log, "ab")
-        elfs = [APPS / "home-assistant-remote/build-emulator/home_rc.elf", APPS / "dji-osmo-pocket-3-remote/build-emulator/pocket3_rc.elf"]
+        elfs = [(folder / "build-emulator" / name).with_suffix(".elf") for folder, name, *_ in BUILT.values()]
         self.run = subprocess.Popen([EMULATOR / "esp-emu", "--chip", "esp32s31", "--firmware", flash, "--save-state", *self.options, "--console", "usb-jtag", "--elf", *elfs,
                                      "--cosim-board", work / "board.json", "--control-tcp", f"127.0.0.1:{PORT}"],
                                     stdin=subprocess.DEVNULL, stdout=self.out, stderr=subprocess.STDOUT)
@@ -94,7 +95,7 @@ class Board:
         """Saved battery readings: number, seconds awake, time, mA, mV, mAh, percent, app."""
         self.ask(f"read-region {BATTERY:#x} 0x1000 {work / 'read.bin'}")
         found = [struct.unpack("<IIhHBBBB", row) for row in struct.iter_unpack("16s", (work / "read.bin").read_bytes()) for row in row if row != b"\xff" * 16]
-        return [(n & 0xFFFFFF, n >> 24, at, current, volts & 0x7FFF, left, percent & 0x7F, screen >> 7) for n, at, current, volts, left, percent, screen, _ in found]
+        return [(n & 0xFFFFFF, n >> 24, at, current, volts & 0x3FFF, left, percent & 0x7F, 2 if volts & 0x4000 else screen >> 7) for n, at, current, volts, left, percent, screen, _ in found]
 
     def nvs(self):
         self.ask(f"read-region {NVS:#x} {NVS_SIZE:#x} {work / 'read.bin'}")
@@ -107,7 +108,7 @@ def starts(app, seconds=20):
     global seen
     end = time.time() + seconds
     while time.time() < end:
-        found = re.search(rb"(home|pocket3): first frame after (\d+) ms", log.read_bytes()[seen:])
+        found = re.search(rb"(\w+): first frame after (\d+) ms", log.read_bytes()[seen:])
         if found:
             seen += found.end()
             return found[1].decode() == app and f"{found[2].decode()} ms"

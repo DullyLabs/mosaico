@@ -7,14 +7,16 @@ typedef struct {
     uint32_t number : 24, awake : 8;        // `awake` seconds of use since the one before, or BATTERY_UNKNOWN
     uint32_t time;                          // Unix time, or seconds since power-on while that is not known
     int16_t milliamps;                      // below 0 while it drains
-    uint16_t millivolts : 15, unsent : 1;
+    uint16_t millivolts : 14, third : 1, unsent : 1;     // `third`: saved by app 2, whatever `app` says
     uint8_t left;                           // mAh
     uint8_t percent : 7, charging : 1;
-    uint8_t brightness : 7, app : 1;        // `app` as in `platform_switch_app`
+    uint8_t brightness : 7, app : 1;        // as in `platform_switch_app`
     uint8_t check;
 } battery_reading_t;
 _Static_assert(sizeof(battery_reading_t) == 16, "as stored");
 enum { BATTERY_UNKNOWN = 255, BATTERY_BYTES = 0x10000 };
+
+static inline int battery_app(const battery_reading_t *reading) { return reading->third ? 2 : reading->app; }
 
 // Counts the time in use, unless the board `slept` since the last call. Whether to read the gauge now: about every 30 s of use.
 bool battery_due(uint32_t ticks, bool slept);

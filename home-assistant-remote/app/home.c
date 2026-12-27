@@ -220,7 +220,7 @@ static void send_readings(void) {
     if (!body) return;
     n = snprintf(body, SIZE, "{\"clock\":%lld,\"readings\":[", (long long)time(NULL));
     for (int i = 0; i < count; i++)
-        n += snprintf(body + n, SIZE - n, "%s[%u,%lu,%d,%d,%d,%d,%d,%d,%d,%d]", i ? "," : "", (unsigned)r[i].number, (unsigned long)r[i].time, r[i].app,
+        n += snprintf(body + n, SIZE - n, "%s[%u,%lu,%d,%d,%d,%d,%d,%d,%d,%d]", i ? "," : "", (unsigned)r[i].number, (unsigned long)r[i].time, battery_app(&r[i]),
                       r[i].milliamps, r[i].millivolts, r[i].left, r[i].percent, r[i].charging, r[i].brightness, r[i].awake);
     snprintf(body + n, SIZE - n, "]}");
     int status = post(REST, ANSWER_MS, "/api/events/mosaico_battery", body, ignored, sizeof ignored);

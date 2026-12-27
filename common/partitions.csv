@@ -5,3 +5,4 @@ home,     app,  ota_0, 0x10000,  0x1f0000
 pocket3,  app,  ota_1, 0x200000, 0x300000
 otadata,  data, ota,   0x500000, 0x2000
 battery,  data, 0x40,  0x510000, 0x10000
+lantern,  app,  ota_2, 0x600000, 0x200000

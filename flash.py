@@ -17,6 +17,7 @@ INSTALL_MODE = "Turn the Mosaico off and plug it in. Hold BOOT, press POWER once
 SAVED = (0x9000, 0x6000)
 HERE = Path(__file__).parent
 APPS = {"home": (HERE / "home-assistant-remote", "home_rc.bin", 0x10000, 0x1F0000), "pocket3": (HERE / "dji-osmo-pocket-3-remote", "pocket3_rc.bin", 0x200000, 0x300000)}
+if (HERE / "lantern/main").exists(): APPS["lantern"] = (HERE / "lantern", "lantern.bin", 0x600000, 0x200000)
 
 
 def images(apps, base, build="build"):

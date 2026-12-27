@@ -1,0 +1,4 @@
+[submodule "lantern"]
+	path = lantern
+	url = https://github.com/DullyLabs/lantern
+	update = none

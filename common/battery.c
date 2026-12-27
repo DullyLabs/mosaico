@@ -111,10 +111,10 @@ void battery_accepted(uint32_t number) {
 // Minutes until empty or full, from how the charge changed over the last minutes of the same use; -1 while that says too little.
 static int minutes(void) {
     battery_reading_t last, old, before;
-    if (!next || !get_number(next - 1, &last) || last.app != now.app || last.charging != now.charging) return -1;
+    if (!next || !get_number(next - 1, &last) || battery_app(&last) != battery_app(&now) || last.charging != now.charging) return -1;
     int seconds = 0, change = 0;
     for (old = last; (seconds < WINDOW_S || change < LEAST_MAH) && seconds < MOST_S && old.number && old.awake != BATTERY_UNKNOWN; old = before) {
-        if (!get_number(old.number - 1, &before) || before.app != now.app || before.charging != now.charging) break;
+        if (!get_number(old.number - 1, &before) || battery_app(&before) != battery_app(&now) || before.charging != now.charging) break;
         uint32_t apart = old.time - before.time;    // huge when the clock was set or lost
         if (apart > PAUSE_S) break;
         // Charged while asleep, or unplugged for a while: more than the gauge's own wavering.

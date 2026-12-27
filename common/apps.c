@@ -3,6 +3,9 @@
 static const char *const names[] = {
     "Home",
     "Pocket 3",
+#if __has_include("../lantern/name.h")
+#include "../lantern/name.h"
+#endif
 };
 static lv_obj_t *said;
 static void (*picked)(int app);
