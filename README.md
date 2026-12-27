@@ -1,6 +1,6 @@
 # Mosaico apps
 
-Two apps for the ESP-Mosaico, Espressif's gadget with a 480×480 touchscreen. One controls the lights and the aircon at home. The other is a remote with a live picture for a DJI Osmo Pocket 3. Both are installed together, and one runs at a time.
+Two apps for the ESP-Mosaico, Espressif's gadget with a 480×480 touchscreen. One controls the lights and the aircon at home. The other is a remote with a live picture for a DJI Osmo Pocket 3. Install one or both. One runs at a time.
 
 | Home | Lights | One light |
 |---|---|---|
@@ -21,8 +21,8 @@ The screenshots come from the simulators, with a made-up home and camera.
 
 You need ESP-IDF 6.1.1 and `uv` (used by `flash.py`).
 
-1. Set up your home config in `home-assistant-remote/home_config.h`. See [Configure your home](home-assistant-remote/README.md#configure-your-home).
-2. Build both apps with ESP-IDF 6.1.1:
+1. For the Home Assistant remote, set up your home config in `home-assistant-remote/home_config.h`. See [Configure your home](home-assistant-remote/README.md#configure-your-home).
+2. Build the apps you want with ESP-IDF 6.1.1:
 
    ```sh
    cd home-assistant-remote && idf.py build
@@ -30,13 +30,15 @@ You need ESP-IDF 6.1.1 and `uv` (used by `flash.py`).
    ```
 
 3. Turn the Mosaico off and plug it in by USB-C. Hold BOOT, press POWER once, then let go of BOOT. The screen stays black (install mode).
-4. From the repo root, flash both apps. On the first install, set `HOME_ASSISTANT_TOKEN` to a Home Assistant long-lived access token:
+4. From the repo root, install one app or both. This replaces Vibe Mode and the factory app. The Home Assistant remote needs a Home Assistant long-lived access token:
 
    ```sh
-   HOME_ASSISTANT_TOKEN=your-token ./flash.py first
+   HOME_ASSISTANT_TOKEN=your-token ./flash.py first home   # only the Home Assistant remote
+   ./flash.py first pocket3                                # only the Pocket 3 remote
+   HOME_ASSISTANT_TOKEN=your-token ./flash.py first        # both
    ```
 
-   `./flash.py first` writes both apps and the token, and clears any saved Wi-Fi network. For later updates, run `./flash.py` to keep the saved token and Wi-Fi. It stops within seconds and says why if the Mosaico is not on USB in install mode. A fresh flash starts the Home Assistant remote first.
+   `first` clears any saved token, Wi-Fi network and settings. For later updates, leave it out: `./flash.py home`, `./flash.py pocket3` or `./flash.py` for both. `./flash.py pocket3` also adds the Pocket 3 remote beside the Home Assistant one. To add the Home Assistant remote, run `first` for both, since it needs the token. It stops within seconds and says why if the Mosaico is not on USB in install mode. With both, the Home Assistant remote starts first.
 
 5. Unplug the Mosaico, press POWER to turn it on, pick your 2.4 GHz Wi-Fi network and type its password.
 
@@ -93,7 +95,7 @@ For the camera emulator test against a pretend Pocket 3, see the [Pocket 3 remot
 | [`home-assistant-remote/`](home-assistant-remote/README.md) | Home Assistant remote app and simulator. |
 | [`dji-osmo-pocket-3-remote/`](dji-osmo-pocket-3-remote/README.md) | DJI Osmo Pocket 3 remote app, protocol tests and emulator camera check. |
 | [`common/`](common) | Shared board code (screen, touch, battery gauge and app switch in `board.c`), app list (`apps.c`), drawing parts, fonts, LVGL settings, flash layout (`partitions.csv`) and emulator runner (`sim/board.py`). |
-| [`flash.py`](flash.py) | Flashes both built apps and the Home Assistant token over USB-C. |
+| [`flash.py`](flash.py) | Installs one built app or both, and the Home Assistant token, over USB-C. |
 
 ## License
 

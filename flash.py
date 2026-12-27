@@ -4,20 +4,35 @@
 # ///
 """Puts the built apps on an ESP-Mosaico plugged in by USB-C and started with BOOT held down.
 
-./flash.py          both, and the home remote starts first
-./flash.py pocket3  only that one, or home; the last used one starts
-./flash.py first    both, with $HOME_ASSISTANT_TOKEN, and forgets the Wi-Fi network
-./flash.py check    only looks whether it is ready
+./flash.py                both, and the home remote starts first
+./flash.py pocket3        only that one, or home; the last used one starts
+./flash.py first          both on a new Mosaico, with $HOME_ASSISTANT_TOKEN; forgets the Wi-Fi network and settings
+./flash.py first pocket3  the same with only that one, or home (only home needs the token)
+./flash.py check          only looks whether it is ready
 """
-import glob, os, signal, subprocess, sys, tempfile, time
+import binascii, glob, os, signal, struct, subprocess, sys, tempfile, time
 from pathlib import Path
 
 INSTALL_MODE = "Turn the Mosaico off and plug it in. Hold BOOT, press POWER once, let go of BOOT: the screen stays black."
 SAVED = (0x9000, 0x6000)
 HERE = Path(__file__).parent
-HOME, POCKET3 = HERE / "home-assistant-remote/build", HERE / "dji-osmo-pocket-3-remote/build"
-APPS = {"home": (0x10000, HOME / "home_rc.bin", 0x1F0000), "pocket3": (0x200000, POCKET3 / "pocket3_rc.bin", 0x300000)}
-BASE = [(0x2000, HOME / "bootloader/bootloader.bin", 0x6000), (0x8000, HOME / "partition_table/partition-table.bin", 0x1000), (0x500000, HOME / "ota_data_initial.bin", 0x2000)]
+APPS = {"home": (HERE / "home-assistant-remote", "home_rc.bin", 0x10000, 0x1F0000), "pocket3": (HERE / "dji-osmo-pocket-3-remote", "pocket3_rc.bin", 0x200000, 0x300000)}
+
+
+def images(apps, base, build="build"):
+    """What to write where: `apps` and, with `base`, what starts the first of them."""
+    folder = APPS[apps[0]][0] / build
+    files = [(at, APPS[app][0] / build / name, room) for app in apps for _, name, at, room in [APPS[app]]]
+    if base: files += [(0x2000, folder / "bootloader/bootloader.bin", 0x6000), (0x8000, folder / "partition_table/partition-table.bin", 0x1000)]
+    found = []
+    for at, path, room in files:
+        if not path.exists(): sys.exit(f"Not built: {path}")
+        if len(data := path.read_bytes()) > room: sys.exit(f"Too big: {path}")
+        found.append((at, data))
+    if base:
+        slot = struct.pack("<I", list(APPS).index(apps[0]) + 1)
+        found.append((0x500000, (slot + b"\xff" * 24 + struct.pack("<I", binascii.crc32(slot, 0xFFFFFFFF))).ljust(0x2000, b"\xff")))
+    return found
 
 
 def ports(): return glob.glob(os.environ.get("MOSAICO_PORT", "/dev/cu.usbmodem*"))
@@ -60,21 +75,20 @@ def write(esp, files, keep):
     cmds.reset_chip(esp, "hard-reset")
 
 
-def main(what="both"):
-    if what not in ("both", "first", "check", *APPS): sys.exit(__doc__)
+def main(*words):
+    first = words[:1] == ("first",)
+    only = list(words[first:])
+    if words != ("check",) and (len(only) > 1 or not set(only) <= set(APPS)): sys.exit(__doc__)
     began = time.time()
     esp = reach()
     print(f"The Mosaico is ready ({time.time() - began:.1f} s)", flush=True)
-    if what == "check": return
-    files = []
-    for at, path, room in [APPS[what]] if what in APPS else [*APPS.values(), *BASE]:
-        if not path.exists(): sys.exit(f"Not built: {path}")
-        if len(data := path.read_bytes()) > room: sys.exit(f"Too big: {path}")
-        files.append((at, data))
-    if what == "first":
-        with tempfile.TemporaryDirectory() as folder: files.append((SAVED[0], token(folder)))
+    if words == ("check",): return
+    apps = only or list(APPS)
+    files = images(apps, first or not only)
+    if first:
+        with tempfile.TemporaryDirectory() as folder: files.append((SAVED[0], token(folder) if "home" in apps else b"\xff" * SAVED[1]))
     for attempt in range(3):
-        try: write(esp, files, what != "first"); break
+        try: write(esp, files, not first); break
         except Exception as e:
             print(f"The USB cut out: {str(e).splitlines()[0]}", flush=True)
             if attempt == 2: sys.exit("Not installed. Try another cable or port.")

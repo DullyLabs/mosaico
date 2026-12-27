@@ -3,10 +3,12 @@
 
 ./board.py EMULATOR-FOLDER [PICTURES-FOLDER]   with ESP-IDF's export.sh loaded, after the three builds in the README.
 EMULATOR-FOLDER holds esp-emu and mosaico/, with button/pushbutton.wasm copied into it, from the binary and the examples kit at https://github.com/espressif/esp-emulator/releases."""
-import binascii, json, os, re, socket, struct, subprocess, sys, tempfile, time, zlib
+import json, os, re, socket, struct, subprocess, sys, tempfile, time, zlib
 from pathlib import Path
 
 APPS = Path(__file__).resolve().parents[2]
+sys.path.append(str(APPS))
+from flash import images
 EMULATOR = Path(sys.argv[1]).resolve()
 PICTURES = Path(sys.argv[2]).resolve() if len(sys.argv) > 2 else None
 SIZE, NVS, NVS_SIZE = 480, 0x9000, 0x6000
@@ -15,20 +17,17 @@ work = Path(tempfile.mkdtemp())
 flash, log = work / "flash.bin", work / "log.txt"
 
 
-def build_flash(app=0):
-    """`app` is the one that starts: 0 the home remote, 1 the camera remote."""
+def build_flash(app=0, alone=False):
+    """`app` is the one that starts: 0 the home remote, 1 the camera remote. `alone`, it is the only one, on a Mosaico with something else on it."""
     wifi = b"myssid".ljust(32, b"\0") + b"mypassword".ljust(64, b"\0")
     (work / "nvs.csv").write_text("key,type,encoding,value\nha,namespace,,\ntoken,data,string,not-a-token\n"
                                   f"wifi,data,hex2bin,{wifi.hex()}\n")
     idf = Path(os.environ["IDF_PATH"])
     subprocess.run([sys.executable, idf / "components/nvs_flash/nvs_partition_generator/nvs_partition_gen.py", "generate", work / "nvs.csv", work / "nvs.bin", hex(NVS_SIZE)],
                    check=True, stdout=subprocess.DEVNULL)
-    image = bytearray(b"\xff" * 0x1000000)
-    for at, file in ((0x2000, "home-assistant-remote/build-emulator/bootloader/bootloader.bin"), (0x8000, "home-assistant-remote/build-emulator/partition_table/partition-table.bin"), (NVS, work / "nvs.bin"),
-                     (0x10000, "home-assistant-remote/build-emulator/home_rc.bin"), (0x200000, "dji-osmo-pocket-3-remote/build-emulator/pocket3_rc.bin"), (0x500000, "home-assistant-remote/build-emulator/ota_data_initial.bin")):
-        data = (APPS / file).read_bytes()
-        image[at:at + len(data)] = data
-    if app: image[0x500000:0x500020] = struct.pack("<I24sI", app + 1, b"\xff" * 24, binascii.crc32(struct.pack("<I", app + 1), 0xFFFFFFFF))
+    apps = ["pocket3", "home"] if app else ["home", "pocket3"]
+    image = bytearray((b"\xa5" if alone else b"\xff") * 0x1000000)
+    for at, data in [*images(apps[:1] if alone else apps, True, "build-emulator"), (NVS, (work / "nvs.bin").read_bytes())]: image[at:at + len(data)] = data
     flash.write_bytes(image)
     board = json.loads((EMULATOR / "mosaico/board.json").read_text())
     board["parts"]["boot"] = {"module": "pushbutton.wasm", "pins": {"A": 61}}
@@ -114,10 +113,17 @@ def secrets_kept(board): return all(word in board.nvs() for word in (b"not-a-tok
 HOME, POCKET3 = (240, 155), (240, 270)      # in the list of apps
 
 def main():
-    build_flash()
-    replace_pocket3(b"\xff" * 0x300000)
+    build_flash(app=1, alone=True)
     with Board() as board:
-        starts("home")
+        check("the camera remote installed alone starts", starts("pocket3"))
+        time.sleep(6)
+        board.press_boot(800)
+        board.tap(*HOME)
+        check("and does not switch to the home remote", not starts("home", 5))
+        board.picture("0-pocket3-alone")
+    build_flash(alone=True)
+    with Board() as board:
+        check("the home remote installed alone starts", starts("home"))
         time.sleep(6)
         board.press_boot(800)
         board.tap(*POCKET3)
