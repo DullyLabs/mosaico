@@ -38,7 +38,7 @@ Shared buttons (POWER, holding BOOT for apps, waking with AI) are in the [main R
 |---|---|
 | AI (screen on) | Sleeps the Mosaico. |
 | BOOT (screen on) | Opens Settings (ignored during Wi-Fi setup). |
-| Top bar | Clock on the left (becomes Set up Wi-Fi when offline), Settings in the middle, battery on the right (tap it for the current and the [time left](../README.md#battery), or the drain while it slept). |
+| Top bar | Clock on the left (becomes Set up Wi-Fi when offline), battery on the right (with a lightning bolt while charging; tap it for the current and the [time left](../README.md#battery), or the drain while it slept). |
 | Swipe right | Goes back one screen. |
 
 ### Screens
@@ -54,7 +54,7 @@ Shared buttons (POWER, holding BOOT for apps, waking with AI) are in the [main R
 
 ## Settings
 
-Open Settings with BOOT or from the top of Home. Changes go back to normal at 21:00 and 07:00, and when the Mosaico is switched off or changes apps. Normal values live in [`app/ui.c`](app/ui.c).
+Open Settings with BOOT. Changes go back to normal at 21:00 and 07:00, and when the Mosaico is switched off or changes apps. Normal values live in [`app/ui.c`](app/ui.c).
 
 | Setting | Normal value | Options |
 |---|---|---|

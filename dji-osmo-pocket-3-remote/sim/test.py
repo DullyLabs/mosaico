@@ -39,6 +39,7 @@ TESTS = [
     ("battery-until-full", PICTURE + "drain 90 400\ntap 100 20\nwait 150\n", []),
     ("battery-too-soon", PICTURE + "drain -120 60\ntap 100 20\nwait 150\n", []),
     ("battery-while-connecting", "ble 7 0\nwifi 1\ndrain -90 700\nwait 150\ntap 100 20\nwait 150\n", []),
+    ("battery-charging", "battery 82 1\n" + PICTURE, []),
     ("a tap on the battery tracks nothing", PICTURE + "tap 100 38\ntap 100 38\n", []),
     ("shutter", READY + "tap 414 364\n", ["shutter"]),
     ("recording", READY + "picture\nrecording 1\nwait 200\ntap 414 364\nwait 100\n", ["shutter"]),

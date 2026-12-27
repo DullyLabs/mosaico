@@ -7,7 +7,7 @@ from pathlib import Path
 HERE = Path(__file__).parent
 MAIN, SIDE, AC, TIMER = ('"entity_id":"%s"' % e for e in ("light.desk", "light.shelf", "climate.example", "timer.example_off"))
 LIGHTS, AIRCON, BACK, POWER = "tap 200 150\n", "tap 150 370\n", "tap 54 48\n", "tap 426 48\n"
-SETTINGS, HOME_APP, POCKET3 = "tap 240 22\n", "tap 240 155\nwait 100\n", "tap 240 270\nwait 100\n"
+SETTINGS, HOME_APP, POCKET3 = "boot\n", "tap 240 155\nwait 100\n", "tap 240 270\nwait 100\n"
 MODE, TIMERS = AIRCON + "tap 100 425\n", AIRCON + "tap 350 425\n"
 OFF = "set A off|26|quiet|heat\n"
 AC_OFF = [f'climate/set_hvac_mode {{{AC},"hvac_mode":"off"}}']
@@ -80,6 +80,7 @@ TESTS = [
     ("holding + stops where it was let go", AIRCON + "press 420 174\nwait 560\nrelease\nwait 1300\n", [f'climate/set_temperature {{{AC},"temperature":26}}'], ["temp=26"]),
     ("sleep undoes what was never sent", "status 503\ntap 388 150\nwait 100\npause\nstatus 200\nwait 600\n", [], ["light0 on=1", "light1 on=1", "status=0"]),
     ("a refused token says so", "status 401\n" + FRESH, [], ["link=3"]),
+    ("the top of Home does not open Settings", "tap 240 22\nwait 100\ntap 388 370\nwait 400\n", AC_OFF, ["ac mode=0"]),
     ("BOOT opens Settings, from any page", AIRCON + "boot\ntap 240 426\n", [], ["buzz=0"]),
     ("BOOT opens Settings from the list", "hold\nboot\ntap 240 426\n", [], ["buzz=0"]),
     ("BOOT does nothing during Wi-Fi setup", "wifi\nboot\ntap 240 140\ntap 440 440\n", [], ["join Example with", "buzz=1"]),

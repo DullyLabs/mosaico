@@ -12,7 +12,7 @@ static struct {
     page_t page, under_apps;
     lv_obj_t *screen;
     // The header, or the home's top line.
-    lv_obj_t *title, *status, *power, *power_icon, *clock, *battery, *settings;
+    lv_obj_t *title, *status, *power, *power_icon, *clock, *battery;
     lv_obj_t *cards[8], *texts[8], *marks[8];
     lv_obj_t *fill, *knob[3], *fans[FANS], *again;
     lv_obj_t *field;
@@ -253,10 +253,9 @@ static void tap_clock(lv_event_t *e) { if (v.link == OFFLINE) ui_show_wifi(); }
 static void tap_battery(lv_event_t *e) { ui.detailed = !ui.detailed; if (ui.detailed) platform_battery(); ui_refresh(); }
 
 static void build_home(void) {
-    button(ui.screen, 0, 0, 186, 46, 0, lv_color_black(), tap_clock, 0);
-    button(ui.screen, 294, 0, 186, 46, 0, lv_color_black(), tap_battery, 0);
-    ui.settings = button(ui.screen, 186, 0, 108, 46, 0, lv_color_black(), open_page, SETTINGS);
-    lv_obj_align(text(ui.settings, &text24, DIM, "Settings"), LV_ALIGN_TOP_MID, 0, 10);
+    // Decision: nothing here leads to Settings, as BOOT opens it and the word was in the way
+    button(ui.screen, 0, 0, 240, 46, 0, lv_color_black(), tap_clock, 0);
+    button(ui.screen, 240, 0, 240, 46, 0, lv_color_black(), tap_battery, 0);
     ui.clock = text(ui.screen, &text24, DIM, "");
     lv_obj_set_pos(ui.clock, 40, 10);
     ui.battery = text(ui.screen, &text24, DIM, "");
@@ -271,9 +270,8 @@ static void refresh_home(void) {
     if (v.home.utc_offset) clock_text(now(), words, sizeof words); else *words = 0;
     set_text(ui.clock, v.link == OFFLINE ? "Set up Wi-Fi" : words);
     set_text_color(ui.clock, v.link == OFFLINE ? TEXT : DIM);
-    lv_obj_set_flag(ui.settings, LV_OBJ_FLAG_HIDDEN, ui.detailed);
     if (ui.detailed) snprintf(words, sizeof words, "%s", ui.detail);
-    else snprintf(words, sizeof words, ui.percent < 0 ? "" : ui.charging ? "Charging %d%%" : "%d%%", ui.percent);
+    else snprintf(words, sizeof words, ui.percent < 0 ? "" : ui.charging ? "%d%%" ICON_BOLT : "%d%%", ui.percent);
     set_text(ui.battery, words);
     set_text_color(ui.battery, ui.percent >= 0 && ui.percent <= 15 && !ui.charging ? BAD : DIM);
 

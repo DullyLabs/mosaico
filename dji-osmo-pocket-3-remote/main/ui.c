@@ -230,7 +230,7 @@ static void build_battery(void) {
 }
 static void refresh_battery(void) {
     char words[32];
-    snprintf(words, sizeof words, ui.percent < 0 ? "" : ui.charging ? "Charging %d%%" : "Remote %d%%", ui.percent);
+    snprintf(words, sizeof words, ui.percent < 0 ? "" : ui.charging ? "Remote %d%%" ICON_BOLT : "Remote %d%%", ui.percent);
     set_text(ui.battery, ui.detailed && *ui.detail_words ? ui.detail_words : words);
     set_text_color(ui.battery, ui.percent >= 0 && ui.percent <= 15 && !ui.charging ? BAD : DIM);
 }
