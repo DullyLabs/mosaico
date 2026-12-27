@@ -1,4 +1,4 @@
-// A Mosaico's screen and finger on a Mac, without a window. Include it once, and define `before_frame`.
+// A Mosaico's screen and finger on a Mac, without a window. Include it once, and define `before_frame`. Time is made up and waits for nothing, unless REAL_TIME is defined.
 #pragma once
 #include <lvgl.h>
 #include <math.h>
@@ -18,11 +18,18 @@ static lv_point_t finger;
 static bool down;
 static lv_indev_t *touch;
 
+#ifdef REAL_TIME
 static uint32_t ticks(void) {
     struct timespec t;
     clock_gettime(CLOCK_MONOTONIC, &t);
     return t.tv_sec * 1000 + t.tv_nsec / 1000000;
 }
+static void pass(int ms) { usleep(ms * 1000); }
+#else
+static uint32_t made_up = 100000;
+static uint32_t ticks(void) { return made_up; }
+static void pass(int ms) { made_up += ms; }
+#endif
 
 static void flush(lv_display_t *display, const lv_area_t *area, uint8_t *pixels) {
     int w = lv_area_get_width(area);
@@ -36,7 +43,7 @@ static void read_finger(lv_indev_t *indev, lv_indev_data_t *data) {
 }
 
 static void run(int ms) {
-    for (uint32_t end = ticks() + ms; (int32_t)(end - ticks()) > 0; usleep(2000)) {
+    for (uint32_t end = ticks() + ms; (int32_t)(end - ticks()) > 0; pass(2)) {
         before_frame();
         lv_timer_handler();
     }

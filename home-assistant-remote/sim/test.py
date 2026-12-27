@@ -111,9 +111,8 @@ TESTS = [
 DRAG = LIGHTS + "tap 350 425\npress 20 170\n" + "".join(f"move {x} 170\n" for x in range(24, 460, 6)) + "release\nwait 700\n"
 
 
-def simulate(job):
-    index, script = job
-    out = subprocess.run([HERE / "build/sim", str(18200 + index)], input=script + "calls\nview\n", capture_output=True, text=True, timeout=60)
+def simulate(script):
+    out = subprocess.run([HERE / "build/sim", "0"], input=script + "calls\nview\n", capture_output=True, text=True, timeout=60)
     if out.returncode: return [], f"exit {out.returncode} {out.stderr}"
     said, rest = out.stdout.split("calls:\n")
     calls, view = rest.split("light0", 1)
@@ -122,8 +121,8 @@ def simulate(job):
 
 
 failed = 0
-with ThreadPoolExecutor(8) as pool:
-    results = list(pool.map(simulate, enumerate([t[1] for t in TESTS] + [DRAG])))
+with ThreadPoolExecutor(40) as pool:
+    results = list(pool.map(simulate, [t[1] for t in TESTS] + [DRAG]))
 for (name, _, want, holds), (calls, view) in zip(TESTS, results):
     problems = ([f"calls {calls}\n    want  {want}"] if calls != want else []) + [f"no {h!r} in {view}" for h in holds if h not in view]
     failed += bool(problems)

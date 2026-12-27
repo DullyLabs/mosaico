@@ -1,6 +1,7 @@
 // Runs the screens on a Mac without a window, against the fake Home Assistant, driven by lines on stdin:
 //   tap X Y | press X Y | move X Y | release | wait MS | shot FILE.png | calls | view
 //   set M|S|A LINE | delay MS | slow MS | status CODE | silent 0|1 | hour 0-23 | network 0|1 | battery PERCENT CHARGING | wifi | pause | boot | hold
+#define REAL_TIME       // the requests come from threads of their own
 #include "../app/ui.h"
 #include "fake_ha.h"
 #include "../../common/platform.h"
@@ -32,7 +33,7 @@ int main(int argc, char **argv) {
     setvbuf(stdout, NULL, _IOLBF, 0);
     signal(SIGPIPE, SIG_IGN);
     int port = argc > 1 ? atoi(argv[1]) : 18123;
-    if (argc < 3) fake_ha_start(port);       // `sim PORT real` talks to whatever listens there
+    if (argc < 3) port = fake_ha_start(port);       // 0 is any free port; `sim PORT real` talks to whatever listens there
     ha_config_t config = {.host = "127.0.0.1", .token = "fake", .port = port};
     screen_init();
     home_init(&config, NULL, changed);

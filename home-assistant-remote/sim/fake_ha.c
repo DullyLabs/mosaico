@@ -124,11 +124,13 @@ static void *welcome(void *server) {
     return NULL;
 }
 
-void fake_ha_start(int port) {
+int fake_ha_start(int port) {
     int server = socket(AF_INET, SOCK_STREAM, 0), one = 1;
     setsockopt(server, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
     struct sockaddr_in address = {.sin_family = AF_INET, .sin_port = htons(port), .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
     if (bind(server, (struct sockaddr *)&address, sizeof address) || listen(server, 4)) { perror("fake_ha"); exit(1); }
     pthread_t thread;
     pthread_create(&thread, NULL, welcome, (void *)(long)server);
+    getsockname(server, (struct sockaddr *)&address, &(socklen_t){sizeof address});
+    return ntohs(address.sin_port);
 }
