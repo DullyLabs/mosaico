@@ -218,7 +218,7 @@ bool board_battery(battery_reading_t *reading, int *full) {
     if (!percent) percent = bq27220_get_state_of_charge(gauge);
     if (!left) left = bq27220_get_remaining_capacity(gauge);
     if (!milliamps) milliamps = bq27220_get_current(gauge);
-    if (volts < 2500 || volts > 5000 || percent > 100 || left > 255 || (!percent && left > 3) || (!left && percent > 3) || (!percent && volts > 3600)) return false;
+    if (volts < 2500 || volts > 5000 || percent > 100 || left > 255 || (!percent && left > 3) || (!left && percent > 3) || (!percent && volts > 3750)) return false;
     reading->millivolts = volts;
     reading->percent = percent;
     reading->left = left;
