@@ -23,7 +23,7 @@ def build_flash(app=0, alone=False):
     (work / "nvs.csv").write_text("key,type,encoding,value\nha,namespace,,\ntoken,data,string,not-a-token\n"
                                   f"wifi,data,hex2bin,{wifi.hex()}\n")
     idf = Path(os.environ["IDF_PATH"])
-    subprocess.run([sys.executable, idf / "components/nvs_flash/nvs_partition_generator/nvs_partition_gen.py", "generate", work / "nvs.csv", work / "nvs.bin", hex(NVS_SIZE)],
+    subprocess.run([Path(os.environ["IDF_PYTHON_ENV_PATH"], "bin/python"), idf / "components/nvs_flash/nvs_partition_generator/nvs_partition_gen.py", "generate", work / "nvs.csv", work / "nvs.bin", hex(NVS_SIZE)],
                    check=True, stdout=subprocess.DEVNULL)
     apps = ["pocket3", "home"] if app else ["home", "pocket3"]
     image = bytearray((b"\xa5" if alone else b"\xff") * 0x1000000)
