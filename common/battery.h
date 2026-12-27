@@ -20,7 +20,7 @@ enum { BATTERY_UNKNOWN = 255, BATTERY_BYTES = 0x10000 };
 bool battery_due(uint32_t ticks, bool slept);
 // Takes what the gauge said and saves it when it is time. `full` is the whole charge in mAh.
 void battery_saw(const battery_reading_t *reading, int full);
-// E.g. "-61mA · 38 min left". False while the time is not known.
+// E.g. "-61mA · 38m left". False while the time is not known.
 bool battery_words(char *words, int size);
 
 // The oldest readings Home Assistant hasn't accepted, on any thread.

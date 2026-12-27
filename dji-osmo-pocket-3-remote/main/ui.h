@@ -4,8 +4,6 @@
 
 void ui_init(void);
 void ui_poll(void);
-void ui_set_battery(int percent, bool charging);
-void ui_set_battery_detail(const char *words);          // what a tap on it shows, e.g. "-95mA · 38 min left"
 // Stops the gimbal and lists the apps.
 void ui_show_apps(void);
 // The app's own settings, or back from them.

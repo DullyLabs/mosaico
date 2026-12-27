@@ -23,3 +23,9 @@ void set_fill(lv_obj_t *obj, lv_color_t color);
 void set_width(lv_obj_t *obj, int width);
 void set_enabled(lv_obj_t *obj, bool enabled);
 void set_ring(lv_obj_t *obj, bool on);
+
+// Decision: the Mosaico's battery is the same in every app: the bare number, top right. A tap swaps it for `words`.
+enum { CORNER_X = 40, CORNER_Y = 10, CORNER_H = 46 };
+void build_battery(lv_obj_t *screen);
+// `percent` is -1 when not known. `words` are e.g. "-61mA · 38m left".
+void show_battery(int percent, bool charging, const char *words);

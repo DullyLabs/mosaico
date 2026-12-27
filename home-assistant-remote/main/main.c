@@ -1,5 +1,6 @@
 // Powers the screens: awake for seconds, light sleep for a minute, then deep sleep.
 #include "../../common/device.h"
+#include "../../common/parts.h"
 #include "../../common/platform.h"
 #include "../app/ui.h"
 #include "wifi.h"
@@ -120,7 +121,7 @@ void platform_switch_app(int app) {
     if (skew) settimeofday(&(struct timeval){.tv_sec = time(NULL) - skew}, NULL);
 }
 
-static void show_battery(void) {
+void platform_battery(void) {
     battery_reading_t reading = {.app = 0, .time = time(NULL) + home_view().home.skew, .brightness = brightness < 0 ? ui_brightness() : brightness};
     int full;
     if (!board_battery(&reading, &full)) return;
@@ -132,10 +133,8 @@ static void show_battery(void) {
     if (hours) snprintf(asleep, sizeof asleep, " \u00B7 slept %dh -%dmAh", hours, slept.left - reading.left);
     char detail[64];
     if (!battery_words(detail, sizeof detail)) strcat(detail, asleep);
-    ui_set_battery_detail(detail);
-    ui_set_battery(reading.percent, reading.charging);
+    show_battery(reading.percent, reading.charging, detail);
 }
-void platform_battery(void) { show_battery(); }
 
 static ha_config_t load_config(void) {
     ha_config_t config = {.host = HA_HOST, .port = 8123};
@@ -199,7 +198,7 @@ static void go_to_sleep(void) {
     pressed = boot_pressed = boot_waits = false;
     lv_display_trigger_activity(NULL);
     battery_due(ticks(), true);
-    show_battery();
+    platform_battery();
 }
 
 static void *start_wifi(void *unused) { setting_up = !wifi_start(); return NULL; }
@@ -246,14 +245,14 @@ void app_main(void) {
     light_screen(false);
     ESP_LOGW("home", "first frame after %d ms, %d bytes free", (int)ticks(), (int)esp_get_free_heap_size());
     if (!setting_up) pthread_join(wifi, NULL);
-    show_battery();
+    platform_battery();
     lv_indev_wait_release(touch);           // a finger already on the glass presses nothing
 
     for (;;) {
         uint32_t began = ticks();
         if (dirty) { dirty = false; ui_refresh(); }
         // Only when something else has woken it: this never does.
-        if (battery_due(ticks(), false)) show_battery();
+        if (battery_due(ticks(), false)) platform_battery();
         wifi_poll();
         read_boot();
         lv_indev_read(touch);

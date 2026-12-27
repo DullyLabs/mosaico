@@ -33,14 +33,13 @@ static struct {
     page_t page, under_settings, under_apps;
     int brightness, speed, hold_ai;
     lv_obj_t *screen, *title, *detail, *retry;
-    lv_obj_t *battery, *camera, *recording, *left, *picture, *frame, *stop, *moves[2], *empty, *note, *note_text, *stick, *knob, *hint, *shutter, *every;
+    lv_obj_t *camera, *recording, *left, *picture, *frame, *stop, *moves[2], *empty, *note, *note_text, *stick, *knob, *hint, *shutter, *every;
     lv_obj_t *cards[16], *texts[9], *fills[5];
     struct { oft_setting_action_t action; int a, b; } offers[9];       // a choice page's
     int offered, choosing;
-    int percent, value;                 // what a finger drags a slider to
+    int value;                          // what a finger drags a slider to
     lv_obj_t *dragged;
-    bool charging, detailed, active, framing;
-    char detail_words[40];
+    bool active, framing;
     int contents;                      // what the menu was built for
     bool zooms;
     // Connecting again by itself, unless told to disconnect.
@@ -52,7 +51,7 @@ static struct {
     uint32_t timed_at, tried_at, ready_at, left_at, said_at, framed_at;
     char said[64];
     oft_input_t input;
-} ui = {.percent = -1};
+} ui;
 
 static oft_udp_snapshot_t udp;
 static oft_ble_snapshot_t ble;
@@ -218,27 +217,10 @@ static void tap_move(lv_event_t *e) {
     if (oft_udp_action((intptr_t)lv_event_get_user_data(e)) && ui.page != LIVE) show(LIVE);
 }
 
-// Both main pages have it in the corner. A tap says how long it lasts.
-static void tap_battery(lv_event_t *e) {
-    ui.detailed = !ui.detailed;
-    if (ui.detailed) platform_battery();
-}
-static void build_battery(void) {
-    button(ui.screen, 0, 0, 300, PICTURE_Y, 0, lv_color_black(), tap_battery, 0);
-    ui.battery = text(ui.screen, &text24, DIM, "");
-    lv_obj_set_pos(ui.battery, 40, 8);
-}
-static void refresh_battery(void) {
-    char words[32];
-    snprintf(words, sizeof words, ui.percent < 0 ? "" : ui.charging ? "Remote %d%%" ICON_BOLT : "Remote %d%%", ui.percent);
-    set_text(ui.battery, ui.detailed && *ui.detail_words ? ui.detail_words : words);
-    set_text_color(ui.battery, ui.percent >= 0 && ui.percent <= 15 && !ui.charging ? BAD : DIM);
-}
-
 static void build_live(void) {
-    build_battery();
+    build_battery(ui.screen);
     ui.camera = text(ui.screen, &text24, DIM, "");
-    lv_obj_align(ui.camera, LV_ALIGN_TOP_RIGHT, -40, 8);
+    lv_obj_set_pos(ui.camera, CORNER_X, CORNER_Y);
     ui.left = centered(&text24, SIZE - PICTURE_X, PICTURE_Y + 4, PICTURE_X);
     ui.empty = box(ui.screen, PICTURE_X, PICTURE_Y, OFT_VIDEO_WIDTH, OFT_VIDEO_HEIGHT, 0, CARD);
     lv_obj_center(text(ui.empty, &text24, DIM, ""));
@@ -316,7 +298,6 @@ static const char *period(unsigned seconds) {
 
 static void refresh_live(void) {
     char words[32];
-    refresh_battery();
     int64_t now = esp_timer_get_time();
     int camera = udp.battery_valid && now - udp.battery_updated_us < 5000000 ? udp.battery : ble.battery_valid ? ble.battery : -1;
     snprintf(words, sizeof words, camera < 0 ? "" : "Camera %d%%", camera);
@@ -685,7 +666,7 @@ static void tap_retry(lv_event_t *e) {
 }
 
 static void build_connect(void) {
-    build_battery();
+    build_battery(ui.screen);
     ui.title = text(ui.screen, &text30, TEXT, "");
     lv_obj_align(ui.title, LV_ALIGN_TOP_MID, 0, 60);
     ui.detail = text(ui.screen, &text24, DIM, "");
@@ -730,7 +711,6 @@ static void time_connection(void) {
 static void refresh_connect(void) {
     char words[64], counting[40] = "Connecting\u2026";
     bool gave_up = failed() && (ui.stay || ui.tries >= TRIES), choosing = ble.state == OFT_BLE_SCANNING && ble.choice_count;
-    refresh_battery();
     if (ui.timing && ui.usual_way && ui.usual) {
         int left = ui.usual - (int)(lv_tick_elaps(ui.timed_at) / 1000);
         if (left > 0) snprintf(counting, sizeof counting, "Connecting\u2026 %d s", left);
@@ -984,8 +964,3 @@ void ui_init(void) {
 }
 bool ui_is_connected(void) { return udp.state == OFT_UDP_READY || run.running; }
 
-void ui_set_battery(int percent, bool charging) {
-    ui.percent = percent;
-    ui.charging = charging;
-}
-void ui_set_battery_detail(const char *words) { snprintf(ui.detail_words, sizeof ui.detail_words, "%s", words); }

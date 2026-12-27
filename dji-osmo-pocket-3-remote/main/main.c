@@ -1,5 +1,6 @@
 // Starts the screen, the radios and the live preview, then runs the screens.
 #include "../../common/device.h"
+#include "../../common/parts.h"
 #include "../../common/platform.h"
 #include "oft_ble.h"
 #include "oft_capture.h"
@@ -21,7 +22,7 @@
 #include <time.h>
 
 enum {
-    DIM = 25,                   // percent, at most
+    DIMMED = 25,                // percent, at most
     DIM_MS = 60000,
     OFF_MS = 180000,            // without a camera; with one the picture stays
 };
@@ -85,17 +86,15 @@ void remember(const char *name, int value) {
 }
 
 static int brightness;
-static void show_battery(void) {
+void platform_battery(void) {
     battery_reading_t reading = {.app = 1, .time = time(NULL), .brightness = brightness};
     int full;
     if (!board_battery(&reading, &full)) return;
     battery_saw(&reading, full);
     char words[40];
     battery_words(words, sizeof words);
-    ui_set_battery(reading.percent, reading.charging);
-    ui_set_battery_detail(words);
+    show_battery(reading.percent, reading.charging, words);
 }
-void platform_battery(void) { show_battery(); }
 
 void app_main(void) {
     ui_task = xTaskGetCurrentTaskHandle();
@@ -116,7 +115,7 @@ void app_main(void) {
     board_brightness(brightness = ui_brightness());
     ESP_LOGW("pocket3", "first frame after %d ms", (int)ticks());
     lv_indev_t *touch = touch_start();
-    show_battery();
+    platform_battery();
 
     if (esp_pm_configure(&(esp_pm_config_t){.max_freq_mhz = 320, .min_freq_mhz = 40})) ESP_LOGE("pocket3", "the processor cannot slow down");
     if (!error) error = oft_network_start();
@@ -129,7 +128,7 @@ void app_main(void) {
 
     vTaskPrioritySet(NULL, 3);          // above decoding: a late screen lets go of the gimbal
     for (;;) {
-        if (battery_due(ticks(), false)) show_battery();
+        if (battery_due(ticks(), false)) platform_battery();
         if (boot_held) { boot_held = false; ui_show_apps(); }
         if (boot_clicked) { boot_clicked = false; ui_show_settings(); }
         if (ai_held) { ai_held = false; ui_held_ai(); }
@@ -139,7 +138,7 @@ void app_main(void) {
         uint32_t next = lv_timer_handler();
         oft_video_unlock();
         uint32_t idle = lv_display_get_inactive_time(NULL);
-        int wanted = idle < DIM_MS ? ui_brightness() : LV_MIN(DIM, ui_brightness());
+        int wanted = idle < DIM_MS ? ui_brightness() : LV_MIN(DIMMED, ui_brightness());
         if (wanted != brightness) board_brightness(brightness = wanted);
         if (idle >= OFF_MS && !ui_is_connected()) { board_screen_off(); oft_motion_stop(); board_deep_sleep(); }
         uint32_t wait = next;

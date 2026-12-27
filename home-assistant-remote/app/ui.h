@@ -13,10 +13,6 @@ void ui_show_apps(void);
 typedef struct { int32_t period; uint8_t brightness, off_seconds, buzz; } settings_t;   // brightness in percent, 0 for the usual one
 extern settings_t ui_settings;
 int ui_brightness(void);                // for the time it is now, in percent
-// `percent` is -1 when not known.
-void ui_set_battery(int percent, bool charging);
-// What a tap on the battery shows, e.g. "-61mA · 38 min left" or "-61mA · slept 9h -2mAh".
-void ui_set_battery_detail(const char *words);
 bool ui_is_setting_up(void);
 
 // Wi-Fi setup: list what is near, then `ui_wifi_failed` or a call of `ui_go_home`.

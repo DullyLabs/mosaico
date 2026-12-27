@@ -1,6 +1,6 @@
 // A Mosaico's screen and finger on a Mac, without a window. Include it once, and define `before_frame`. Time is made up and waits for nothing, unless REAL_TIME is defined.
 #pragma once
-#include <lvgl.h>
+#include "../parts.h"
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
@@ -10,7 +10,7 @@
 
 static void before_frame(void);
 
-enum { SIZE = 480, CORNER = 56 };
+enum { CORNER = 56 };
 static uint16_t frame[SIZE * SIZE];
 static _Alignas(4) uint16_t draw[SIZE * SIZE];
 static long drawn;

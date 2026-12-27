@@ -42,7 +42,7 @@ Shared buttons (POWER, holding BOOT for apps, waking with AI) are in the [main R
 |---|---|
 | Picture | Tap to track what is there, or drag a box around it. The camera does the following; only the box is drawn on the Mosaico. Video and photo only. |
 | Green X | Ends tracking. Using the joystick or disconnecting also ends it. |
-| Beside the picture | Center at the bottom left, Turn 180° at the bottom right, and the time left on the card above it. Remote and camera battery sit in the top corners, the remote's with a lightning bolt while charging; tap it for its current and [time left](../README.md#battery). |
+| Beside the picture | Center at the bottom left, Turn 180° at the bottom right, and the time left on the card above it. The camera's battery is at the top left and the Mosaico's at the top right, with a lightning bolt while charging; tap the Mosaico's for its current and [time left](../README.md#battery). |
 | Joystick (default) | Put a finger anywhere on the circle and drag; further is faster, and letting go stops. |
 | Tilting (Settings) | Hold a finger on the circle for a second, then tilt the Mosaico to aim. Let go to stop. |
 | Shutter (bottom right) | Starts or stops a recording or timelapse, or takes a photo or panorama. With an interval set, starts or stops a run of photos, and shows the interval below. The recording time, or the number of photos taken, is above it. |

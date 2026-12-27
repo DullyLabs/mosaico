@@ -27,8 +27,7 @@ void platform_battery(void) {
     battery_saw(&reading, 65);
     char words[40];
     battery_words(words, sizeof words);
-    ui_set_battery(reading.percent, reading.charging);
-    ui_set_battery_detail(words);
+    show_battery(reading.percent, reading.charging, words);
 }
 int recall(const char *name, int otherwise) { const char *saved = getenv(name); return saved ? atoi(saved) : otherwise; }
 void remember(const char *name, int value) { printf("remember %s %d\n", name, value); }
@@ -125,7 +124,7 @@ int main(void) {
                                         .panorama_valid = true, .panorama = OFT_PANORAMA_WIDE, .lapse_valid = true, .lapse_every = 20, .lapse_for = 300};
     oft_settings_reference_pairs(&set.values, 1);
     ui_init();
-    ui_set_battery(82, false);
+    show_battery(82, false, "");
     char line[256], word[16], rest[200];
     while (fgets(line, sizeof line, stdin)) {
         int a = 0, b = 0;
@@ -173,7 +172,7 @@ int main(void) {
         else if (!strcmp(word, "hold")) { ui_show_apps(); run(40); }
         else if (!strcmp(word, "boot")) { ui_show_settings(); run(40); }
         else if (!strcmp(word, "ai")) { ui_held_ai(); run(40); }
-        else if (!strcmp(word, "battery")) ui_set_battery(a, b);
+        else if (!strcmp(word, "battery")) show_battery(a, b, "");
         else { printf("unknown: %s", line); return 1; }
     }
 }

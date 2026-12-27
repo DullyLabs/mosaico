@@ -132,7 +132,7 @@ bool battery_words(char *words, int size) {
     int left = minutes(), n = snprintf(words, size, "%dmA", now.milliamps);
     if (left < 0) return false;
     n += snprintf(words + n, size - n, now.charging ? " \u00B7 full in " : " \u00B7 ");
-    n += left < 100 ? snprintf(words + n, size - n, "%d min", left) : snprintf(words + n, size - n, "%dh%02d", left / 60, left % 60);
+    n += left < 100 ? snprintf(words + n, size - n, "%dm", left) : snprintf(words + n, size - n, "%dh%02d", left / 60, left % 60);
     if (!now.charging) snprintf(words + n, size - n, " left");
     return true;
 }

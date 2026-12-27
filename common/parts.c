@@ -1,5 +1,7 @@
 #include "parts.h"
+#include "fonts/icons.h"
 #include "platform.h"
+#include <stdio.h>
 #include <string.h>
 
 static bool styles_ready;
@@ -94,4 +96,35 @@ void set_ring(lv_obj_t *obj, bool on) {
     lv_obj_set_style_border_width(obj, on ? 4 : 0, 0);
     // The ring takes the padding's place, so nothing inside moves.
     lv_obj_set_style_pad_all(obj, on ? 0 : 4, 0);
+}
+
+static struct { lv_obj_t *label; int percent; bool charging, detailed; char words[64]; } battery = {.percent = -1};
+
+static void refresh_battery(void) {
+    if (!battery.label) return;
+    char number[16];
+    snprintf(number, sizeof number, battery.percent < 0 ? "" : battery.charging ? "%d%%" ICON_BOLT : "%d%%", battery.percent);
+    set_text(battery.label, battery.detailed && *battery.words ? battery.words : number);
+    set_text_color(battery.label, battery.percent >= 0 && battery.percent <= 15 && !battery.charging ? BAD : DIM);
+}
+static void tap_battery(lv_event_t *e) {
+    battery.detailed = !battery.detailed;
+    if (battery.detailed) platform_battery();
+    refresh_battery();
+}
+// The old page goes after the new one is built.
+static void battery_gone(lv_event_t *e) { if (battery.label == lv_event_get_target(e)) battery.label = NULL; }
+
+void build_battery(lv_obj_t *screen) {
+    button(screen, SIZE / 2, 0, SIZE / 2, CORNER_H, 0, lv_color_black(), tap_battery, 0);
+    battery.label = text(screen, &text24, DIM, "");
+    lv_obj_align(battery.label, LV_ALIGN_TOP_RIGHT, -CORNER_X, CORNER_Y);
+    lv_obj_add_event_cb(battery.label, battery_gone, LV_EVENT_DELETE, NULL);
+    refresh_battery();
+}
+void show_battery(int percent, bool charging, const char *words) {
+    battery.percent = percent;
+    battery.charging = charging;
+    snprintf(battery.words, sizeof battery.words, "%s", words);
+    refresh_battery();
 }

@@ -95,7 +95,7 @@ int main(void) {
     drain(-100, 210);
     check("no time left until there is enough to go by", !battery_words(words, sizeof words) && !strcmp(words, "-100mA"));
     drain(-100, 400);
-    check("then the time by how fast the charge falls", battery_words(words, sizeof words) && near(minutes(), charge / 100 * 60) && strstr(words, " min left"));
+    check("then the time by how fast the charge falls", battery_words(words, sizeof words) && near(minutes(), charge / 100 * 60) && strstr(words, "m left"));
     current = -20;
     platform_battery();
     check("whatever the gauge says the current is at that moment", near(minutes(), charge / 100 * 60));

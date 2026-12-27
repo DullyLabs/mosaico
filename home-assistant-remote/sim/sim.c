@@ -24,8 +24,7 @@ void platform_battery(void) {
     battery_saw(&reading, 65);
     char words[64];
     battery_words(words, sizeof words);
-    ui_set_battery_detail(words);
-    ui_set_battery(reading.percent, reading.charging);
+    show_battery(reading.percent, reading.charging, words);
 }
 void platform_switch_app(int app) { printf("switch app %d\n", app); }
 void platform_wifi_scan(void) {
@@ -47,7 +46,7 @@ int main(int argc, char **argv) {
     screen_init();
     home_init(&config, NULL, changed);
     ui_init();
-    ui_set_battery(82, false);
+    show_battery(82, false, "");
     home_start_threads();
     home_set_network(true);
     do run(20); while (home_view().link == WAITING);
@@ -71,7 +70,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(word, "hour")) fake_ha_shift = (a - 1) * 3600 - time(NULL) % 86400 + 2 * 86400 + 1800;   // always the same day
         else if (!strcmp(word, "network")) home_set_network(a);
         else if (!strcmp(word, "pause")) { home_pause(); home_set_awake(true); home_set_network(true); }
-        else if (!strcmp(word, "battery")) ui_set_battery(a, b);
+        else if (!strcmp(word, "battery")) show_battery(a, b, "");
         else if (!strcmp(word, "readings")) { printf("readings taken %d, waiting %d\n%s", fake_ha_readings, battery_unsent_count(), fake_ha_batch); *fake_ha_batch = 0; }
         else if (!strcmp(word, "refuse")) fake_ha_refuse = a;
         else if (!strcmp(word, "wifi")) ui_show_wifi();

@@ -12,15 +12,13 @@ static struct {
     page_t page, under_apps;
     lv_obj_t *screen;
     // The header, or the home's top line.
-    lv_obj_t *title, *status, *power, *power_icon, *clock, *battery;
+    lv_obj_t *title, *status, *power, *power_icon, *clock;
     lv_obj_t *cards[8], *texts[8], *marks[8];
     lv_obj_t *fill, *knob[3], *fans[FANS], *again;
     lv_obj_t *field;
     char network[33];
-    int percent;
-    char detail[64];
-    bool charging, failed, detailed, night;
-} ui = {.percent = -1};
+    bool failed, night;
+} ui;
 
 static view_t v;
 // Decision: a change in Settings lasts until the next 7:00 or 21:00. One that lasts is made here, with thought.
@@ -250,17 +248,14 @@ static void refresh_choices(void) {
 }
 
 static void tap_clock(lv_event_t *e) { if (v.link == OFFLINE) ui_show_wifi(); }
-static void tap_battery(lv_event_t *e) { ui.detailed = !ui.detailed; if (ui.detailed) platform_battery(); ui_refresh(); }
 
 static void build_home(void) {
     // Decision: nothing here leads to Settings, as BOOT opens it and the word was in the way
-    button(ui.screen, 0, 0, 240, 46, 0, lv_color_black(), tap_clock, 0);
-    button(ui.screen, 240, 0, 240, 46, 0, lv_color_black(), tap_battery, 0);
+    button(ui.screen, 0, 0, SIZE / 2, CORNER_H, 0, lv_color_black(), tap_clock, 0);
+    build_battery(ui.screen);
     ui.clock = text(ui.screen, &text24, DIM, "");
-    lv_obj_set_pos(ui.clock, 40, 10);
-    ui.battery = text(ui.screen, &text24, DIM, "");
-    lv_obj_align(ui.battery, LV_ALIGN_TOP_RIGHT, -40, 10);
-    home_card(0, 46, LIGHTS_PAGE, "Lights", tap_lights_power);
+    lv_obj_set_pos(ui.clock, CORNER_X, CORNER_Y);
+    home_card(0, CORNER_H, LIGHTS_PAGE, "Lights", tap_lights_power);
     home_card(1, 264, AIRCON, "Aircon", tap_ac_power);
 }
 
@@ -270,10 +265,6 @@ static void refresh_home(void) {
     if (v.home.utc_offset) clock_text(now(), words, sizeof words); else *words = 0;
     set_text(ui.clock, v.link == OFFLINE ? "Set up Wi-Fi" : words);
     set_text_color(ui.clock, v.link == OFFLINE ? TEXT : DIM);
-    if (ui.detailed) snprintf(words, sizeof words, "%s", ui.detail);
-    else snprintf(words, sizeof words, ui.percent < 0 ? "" : ui.charging ? "%d%%" ICON_BOLT : "%d%%", ui.percent);
-    set_text(ui.battery, words);
-    set_text_color(ui.battery, ui.percent >= 0 && ui.percent <= 15 && !ui.charging ? BAD : DIM);
 
     refresh_choices();
     const light_t *light = v.home.light;
@@ -740,7 +731,6 @@ void ui_refresh(void) {
     if (ui.page < (page_t)(sizeof refreshers / sizeof *refreshers)) refreshers[ui.page]();
 }
 
-void ui_set_battery_detail(const char *words) { snprintf(ui.detail, sizeof ui.detail, "%s", words); }
 void ui_show_settings(void) {
     if (ui_is_setting_up()) return;
     platform_tick();
@@ -751,8 +741,3 @@ bool ui_is_setting_up(void) {
     return page == WIFI || page == PASSWORD;
 }
 
-void ui_set_battery(int percent, bool charging) {
-    ui.percent = percent;
-    ui.charging = charging;
-    if (ui.page == HOME) ui_refresh();
-}
