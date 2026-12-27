@@ -194,10 +194,11 @@ void board_switch_app(int app) {
     esp_restart();
 }
 
-bool board_battery(int *percent, int *milliamps, int *microamp_hours) {
-    // Espressif's profile for this cell, which the gauge loses whenever the battery runs flat: not in deep sleep, and checking takes 0.1 s.
+bool board_battery(battery_reading_t *reading, int *full) {
+    // Decision: 65 mAh, as the V1.2 schematic says; Espressif's code has both 65 and 80. One full unplugged run must confirm it.
+    // The rest is Espressif's profile for this cell, which the gauge loses whenever the battery runs flat: not in deep sleep, and checking takes 0.1 s.
     static const parameter_cedv_t cell = {
-        .full_charge_cap = 80, .design_cap = 80, .near_full = 5, .self_discharge_rate = 20, .EDV0 = 3000, .EDV1 = 3410, .EDV2 = 3530, .EMF = 3670,
+        .full_charge_cap = 65, .design_cap = 65, .near_full = 5, .self_discharge_rate = 20, .EDV0 = 3000, .EDV1 = 3410, .EDV2 = 3530, .EMF = 3670,
         .C0 = 115, .R0 = 968, .T0 = 4547, .R1 = 4764, .TC = 11, .DOD0 = 4147, .DOD10 = 4002, .DOD20 = 3969, .DOD30 = 3938, .DOD40 = 3880,
         .DOD50 = 3824, .DOD60 = 3794, .DOD70 = 3753, .DOD80 = 3677, .DOD90 = 3574, .DOD100 = 3490,
     };
@@ -211,8 +212,27 @@ bool board_battery(int *percent, int *milliamps, int *microamp_hours) {
     }
     tried = true;
     if (!gauge) return false;
-    *percent = bq27220_get_state_of_charge(gauge);
-    *milliamps = bq27220_get_current(gauge);
-    *microamp_hours = bq27220_get_remaining_capacity(gauge) * 1000;
+    // A failed read says 0, so any 0 is read again.
+    int volts = bq27220_get_voltage(gauge), percent = bq27220_get_state_of_charge(gauge), left = bq27220_get_remaining_capacity(gauge);
+    int milliamps = bq27220_get_current(gauge);
+    if (!percent) percent = bq27220_get_state_of_charge(gauge);
+    if (!left) left = bq27220_get_remaining_capacity(gauge);
+    if (!milliamps) milliamps = bq27220_get_current(gauge);
+    if (volts < 2500 || volts > 5000 || percent > 100 || left > 255 || (!percent && left > 3) || (!left && percent > 3)) return false;
+    reading->millivolts = volts;
+    reading->percent = percent;
+    reading->left = left;
+    reading->milliamps = milliamps;
+    reading->charging = milliamps > 0;
+    *full = reading->charging ? bq27220_get_full_charge_capacity(gauge) : 0;
     return true;
 }
+
+static const esp_partition_t *readings(void) {
+    static const esp_partition_t *found;
+    if (!found) found = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, 0x40, "battery");
+    return found;
+}
+bool battery_read(int at, void *data, int size) { return readings() && !esp_partition_read(readings(), at, data, size); }
+bool battery_write(int at, const void *data, int size) { return readings() && !esp_partition_write(readings(), at, data, size); }
+bool battery_erase(int at) { return readings() && !esp_partition_erase_range(readings(), at, 4096); }

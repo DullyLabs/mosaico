@@ -250,7 +250,7 @@ static void refresh_choices(void) {
 }
 
 static void tap_clock(lv_event_t *e) { if (v.link == OFFLINE) ui_show_wifi(); }
-static void tap_battery(lv_event_t *e) { ui.detailed = !ui.detailed; ui_refresh(); }
+static void tap_battery(lv_event_t *e) { ui.detailed = !ui.detailed; if (ui.detailed) platform_battery(); ui_refresh(); }
 
 static void build_home(void) {
     button(ui.screen, 0, 0, 186, 46, 0, lv_color_black(), tap_clock, 0);

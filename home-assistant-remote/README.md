@@ -38,7 +38,7 @@ Shared buttons (POWER, holding BOOT for apps, waking with AI) are in the [main R
 |---|---|
 | AI (screen on) | Sleeps the Mosaico. |
 | BOOT (screen on) | Opens Settings (ignored during Wi-Fi setup). |
-| Top bar | Clock on the left (becomes Set up Wi-Fi when offline), Settings in the middle, battery on the right (tap battery for current draw and sleep drain). |
+| Top bar | Clock on the left (becomes Set up Wi-Fi when offline), Settings in the middle, battery on the right (tap it for the current and the [time left](../README.md#battery), or the drain while it slept). |
 | Swipe right | Goes back one screen. |
 
 ### Screens
@@ -61,6 +61,24 @@ Open Settings with BOOT or from the top of Home. Changes go back to normal at 21
 | Brightness | 60% from 07:00, 25% from 21:00, 5% from midnight to 07:00 | Slider |
 | Screen off after | 15 s | 15 s, 30 s, 1 min, 2 min |
 | Vibration | On | On, Off |
+
+## Battery readings in Home Assistant
+
+The [battery readings](../README.md#battery) of both apps go to Home Assistant as `mosaico_battery` events, 24 at a time, right after the app has read the home anyway. They stay on the Mosaico until Home Assistant accepts them. That needs an administrator's token. With any other, Home Assistant reports one failed login each time the Mosaico is turned on, and the readings stay where they are.
+
+```json
+{"clock": 1800000700, "readings": [[0, 1800000001, 0, -100, 3800, 52, 81, 0, 60, 255], …]}
+```
+
+| Place | What |
+|---|---|
+| 1 | Its number. A reading can arrive twice, so keep one of each |
+| 2 | Unix time, or seconds since power-on if that is below 1,000,000,000. `clock` is the Mosaico's own clock when it sent them |
+| 3 | App: 0 this one, 1 the Pocket 3 remote |
+| 4, 5 | mA (below 0 while it drains), mV |
+| 6, 7 | mAh left, percent |
+| 8, 9 | 1 while charging, screen brightness in percent |
+| 10 | Seconds of use since the reading before, 255 when not known |
 
 ## Developer details
 

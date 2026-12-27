@@ -15,8 +15,8 @@ typedef struct { char state[16], mode[16]; int bri, kelvin, hue, sat; } fake_lig
 static fake_light_t lights[2] = {{"on", "color_temp", 138, 2267, 30, 80}, {"on", "color_temp", 138, 2267, 30, 80}};
 static struct { char state[16], fan[8], last_on[16]; int temp; } ac = {"cool", "quiet", "cool", 24};
 static time_t timer_end;
-int fake_ha_delay_ms, fake_ha_slow_ms, fake_ha_status = 200, fake_ha_silent, fake_ha_shift;
-char fake_ha_calls[4096];
+int fake_ha_delay_ms, fake_ha_slow_ms, fake_ha_status = 200, fake_ha_silent, fake_ha_shift, fake_ha_refuse, fake_ha_readings;
+char fake_ha_calls[4096], fake_ha_batch[2048];
 
 static bool field(const char *body, const char *name, char *value, int size) {
     char key[40];
@@ -48,6 +48,14 @@ void fake_ha_answer(const char *path, const char *body, char *answer, int size, 
     char value[64];
     *status = fake_ha_status;
     if (*status != 200) { snprintf(answer, size, "Error"); return; }
+    if (!strcmp(path, "/api/events/mosaico_battery")) {
+        *status = fake_ha_refuse ? fake_ha_refuse : 200;
+        const char *list = strchr(body, '[');
+        while (!fake_ha_refuse && list && (list = strchr(list + 1, '['))) fake_ha_readings++;
+        snprintf(fake_ha_batch, sizeof fake_ha_batch, "%s\n", body);
+        snprintf(answer, size, "{}");
+        return;
+    }
     if (timer_end && time(NULL) >= timer_end) { timer_end = 0; strcpy(ac.state, "off"); }
     if (!strcmp(path, "/api/template")) {
         char m[64], side[64];
@@ -85,7 +93,7 @@ void fake_ha_answer(const char *path, const char *body, char *answer, int size, 
 
 static void *serve(void *arg) {
     static pthread_mutex_t one_at_a_time = PTHREAD_MUTEX_INITIALIZER;
-    enum { SIZE = 2048 };
+    enum { SIZE = 4096 };
     char *request = malloc(SIZE), path[64], answer[300], reply[400];
     int fd = (int)(long)arg, have = 0;
     for (;;) {

@@ -34,6 +34,7 @@ typedef struct {
     int16_t room10;                     // tenths of a degree, 0 when not known
     int64_t timer_end;                  // 0 when no off timer runs
     int32_t skew, utc_offset;           // Home Assistant's clock less ours
+    bool readings_refused;              // the token is not an administrator's
 } home_t;
 
 typedef struct {

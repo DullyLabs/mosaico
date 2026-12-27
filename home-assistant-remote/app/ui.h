@@ -15,7 +15,7 @@ extern settings_t ui_settings;
 int ui_brightness(void);                // for the time it is now, in percent
 // `percent` is -1 when not known.
 void ui_set_battery(int percent, bool charging);
-// What a tap on the battery shows, to measure the real drain, e.g. "-61mA · slept 9h -2mAh".
+// What a tap on the battery shows, e.g. "-61mA · 38 min left" or "-61mA · slept 9h -2mAh".
 void ui_set_battery_detail(const char *words);
 bool ui_is_setting_up(void);
 
