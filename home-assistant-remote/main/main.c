@@ -20,6 +20,8 @@
 #include <nvs.h>
 #include <nvs_flash.h>
 #include <pthread.h>
+#include <string.h>
+#include <sys/time.h>
 #include <time.h>
 
 enum {
@@ -32,7 +34,7 @@ enum {
 
 RTC_DATA_ATTR static home_t saved;
 RTC_DATA_ATTR static settings_t kept;
-RTC_DATA_ATTR static struct { time_t at; int microamp_hours; } slept;
+RTC_DATA_ATTR static struct { time_t at; int left; } slept;
 static TaskHandle_t ui_task;
 static volatile bool dirty, pressed, boot_pressed;
 static bool boot_waits;                 // for BOOT to be let go or held long enough
@@ -111,26 +113,34 @@ static void finish_changes(void) {
 }
 void platform_switch_app(int app) {
     finish_changes();
+    // The clock runs on through the restart, and the camera remote has no other way to know the time.
+    int skew = home_view().home.skew;
+    if (skew) settimeofday(&(struct timeval){.tv_sec = time(NULL) + skew}, NULL);
     board_switch_app(app);
+    if (skew) settimeofday(&(struct timeval){.tv_sec = time(NULL) - skew}, NULL);
 }
 
 static void show_battery(void) {
-    int percent, milliamps, microamp_hours;
-    if (!board_battery(&percent, &milliamps, &microamp_hours)) return;
+    battery_reading_t reading = {.app = 0, .time = time(NULL) + home_view().home.skew, .brightness = brightness < 0 ? ui_brightness() : brightness};
+    int full;
+    if (!board_battery(&reading, &full)) return;
+    battery_saw(&reading, full);
     // Worked out once, on waking from deep sleep.
     static char asleep[32];
     int hours = slept.at ? (time(NULL) - slept.at) / 3600 : 0;
     slept.at = 0;
-    if (hours) snprintf(asleep, sizeof asleep, " \u00B7 slept %dh -%dmAh", hours, (slept.microamp_hours - microamp_hours) / 1000);
-    ui_set_battery(percent, milliamps > 0);
+    if (hours) snprintf(asleep, sizeof asleep, " \u00B7 slept %dh -%dmAh", hours, slept.left - reading.left);
     char detail[64];
-    snprintf(detail, sizeof detail, "%dmA%s", milliamps, asleep);
+    if (!battery_words(detail, sizeof detail)) strcat(detail, asleep);
     ui_set_battery_detail(detail);
+    ui_set_battery(reading.percent, reading.charging);
 }
+void platform_battery(void) { show_battery(); }
 
 static ha_config_t load_config(void) {
     ha_config_t config = {.host = HA_HOST, .port = 8123};
 #if CONFIG_FAKE_HOME
+    fake_ha_shift = 1800000000;             // a home that knows the time, which the emulator doesn't
     fake_ha_start(8123);
     snprintf(config.host, sizeof config.host, "127.0.0.1");
 #else
@@ -144,12 +154,14 @@ static ha_config_t load_config(void) {
 }
 
 static void sleep_deep(void) {
-    int percent, milliamps;
-    slept.at = board_battery(&percent, &milliamps, &slept.microamp_hours) ? time(NULL) : 0;
+    battery_reading_t reading;
+    slept.at = board_battery(&reading, &(int){0}) ? time(NULL) : 0;
+    slept.left = reading.left;
     board_deep_sleep();
 }
 
 static void go_to_sleep(void) {
+    battery_due(ticks(), false);
     board_screen_off();
     home_set_awake(false);
     finish_changes();
@@ -186,6 +198,7 @@ static void go_to_sleep(void) {
     gpio_wakeup_enable(PIN_BOOT, GPIO_INTR_LOW_LEVEL);
     pressed = boot_pressed = boot_waits = false;
     lv_display_trigger_activity(NULL);
+    battery_due(ticks(), true);
     show_battery();
 }
 
@@ -239,6 +252,8 @@ void app_main(void) {
     for (;;) {
         uint32_t began = ticks();
         if (dirty) { dirty = false; ui_refresh(); }
+        // Only when something else has woken it: this never does.
+        if (battery_due(ticks(), false)) show_battery();
         wifi_poll();
         read_boot();
         lv_indev_read(touch);

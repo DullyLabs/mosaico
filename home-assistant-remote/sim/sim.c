@@ -1,9 +1,10 @@
 // Runs the screens on a Mac without a window, against the fake Home Assistant, driven by lines on stdin:
 //   tap X Y | press X Y | move X Y | release | wait MS | shot FILE.png | calls | view
-//   set M|S|A LINE | delay MS | slow MS | status CODE | silent 0|1 | hour 0-23 | network 0|1 | battery PERCENT CHARGING | wifi | pause | boot | hold
+//   set M|S|A LINE | delay MS | slow MS | status CODE | silent 0|1 | hour 0-23 | network 0|1 | battery PERCENT CHARGING | drain MILLIAMPS SECONDS | readings | refuse STATUS | wifi | pause | boot | hold
 #include "../app/ui.h"
 #include "fake_ha.h"
 #include "../../common/platform.h"
+#include "../../common/sim/battery.h"
 #include "../../common/sim/screen.h"
 #include <pthread.h>
 #include <signal.h>
@@ -17,6 +18,14 @@ static void changed(void) { dirty = true; }
 static void before_frame(void) { if (dirty) { dirty = false; ui_refresh(); } }
 
 void platform_tick(void) {}
+void platform_battery(void) {
+    battery_reading_t reading = gauge(0);
+    battery_saw(&reading, 65);
+    char words[64];
+    battery_words(words, sizeof words);
+    ui_set_battery_detail(words);
+    ui_set_battery(reading.percent, reading.charging);
+}
 void platform_switch_app(int app) { printf("switch app %d\n", app); }
 void platform_wifi_scan(void) {
     static const char *const names[] = {"Example", "Example 5G", "Router-1234", "A neighbour with a very long name", "Guest", "Cafe"};
@@ -47,7 +56,7 @@ int main(int argc, char **argv) {
         *rest = 0;
         if (sscanf(line, "%15s %199[^\n]", word, rest) < 1 || *word == '#') continue;
         sscanf(rest, "%d %d", &a, &b);
-        if (screen_command(word, a, b, rest)) continue;
+        if (screen_command(word, a, b, rest) || battery_command(word, a, b)) continue;
         if (!strcmp(word, "calls")) {
             for (int i = 0; i < 150 && !home_is_idle(); i++) run(20);        // a busy Mac sends them late
             printf("calls:\n%s", fake_ha_calls);
@@ -62,6 +71,8 @@ int main(int argc, char **argv) {
         else if (!strcmp(word, "network")) home_set_network(a);
         else if (!strcmp(word, "pause")) { home_pause(); home_set_awake(true); home_set_network(true); }
         else if (!strcmp(word, "battery")) ui_set_battery(a, b);
+        else if (!strcmp(word, "readings")) { printf("readings taken %d, waiting %d\n%s", fake_ha_readings, battery_unsent_count(), fake_ha_batch); *fake_ha_batch = 0; }
+        else if (!strcmp(word, "refuse")) fake_ha_refuse = a;
         else if (!strcmp(word, "wifi")) ui_show_wifi();
         else if (!strcmp(word, "home")) ui_go_home();
         else if (!strcmp(word, "boot")) { ui_show_settings(); run(40); }

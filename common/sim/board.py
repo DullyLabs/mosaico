@@ -35,6 +35,8 @@ def build_flash(app=0):
     for part in board["parts"].values(): part["module"] = str(EMULATOR / "mosaico" / part["module"])
     (work / "board.json").write_text(json.dumps(board))
 
+BATTERY = 0x510000
+
 def replace_pocket3(app):
     image = bytearray(flash.read_bytes())
     image[0x200000:0x200000 + len(app)] = app
@@ -56,6 +58,9 @@ class Board:
             try: self.link = socket.create_connection(("127.0.0.1", PORT)); break
             except OSError: time.sleep(.1)
         self.lines = self.link.makefile("r")
+        # Its gauge has a 2000 mAh battery, which the apps rightly don't believe: 3% is the Mosaico's 60 mAh.
+        self.ask("part gauge input set:charge=3")
+        self.ask("part gauge input set:current=-100")
         return self
 
     def __exit__(self, *_):
@@ -86,6 +91,12 @@ class Board:
             PICTURES.mkdir(parents=True, exist_ok=True)
             (PICTURES / f"{name}.png").write_bytes(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", SIZE, SIZE, 8, 6, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b""))
 
+    def readings(self):
+        """Saved battery readings: number, seconds awake, time, mA, mV, mAh, percent, app."""
+        self.ask(f"read-region {BATTERY:#x} 0x1000 {work / 'read.bin'}")
+        found = [struct.unpack("<IIhHBBBB", row) for row in struct.iter_unpack("16s", (work / "read.bin").read_bytes()) for row in row if row != b"\xff" * 16]
+        return [(n & 0xFFFFFF, n >> 24, at, current, volts & 0x7FFF, left, percent & 0x7F, screen >> 7) for n, at, current, volts, left, percent, screen, _ in found]
+
     def nvs(self):
         self.ask(f"read-region {NVS:#x} {NVS_SIZE:#x} {work / 'read.bin'}")
         return (work / "read.bin").read_bytes()
@@ -103,10 +114,10 @@ def starts(app, seconds=20):
             return found[1].decode() == app and f"{found[2].decode()} ms"
         time.sleep(.2)
 
-def check(name, result):
+def check(name, result, got=""):
     global failed
     failed += not result
-    print("ok  " if result else "FAIL", name, "" if result in (True, False, None) else result, flush=True)
+    print("ok  " if result else "FAIL", name, ("" if result in (True, False, None) else result) if result else got, flush=True)
 
 def secrets_kept(board): return all(word in board.nvs() for word in (b"not-a-token", b"myssid", b"mypassword"))
 
@@ -140,9 +151,15 @@ def main():
         check("it looks for the camera over Bluetooth", b"GAP procedure initiated" in log.read_bytes() or b"BLE HCI: Reset" in log.read_bytes())
         check("its motion sensor is on", "configured=true" in board.ask("part imu state"))
         check("the camera remote leaves the Wi-Fi password and token alone", secrets_kept(board))
+        taken = board.readings()
+        check("both apps save battery readings, the camera remote knowing the time from the home", [r[7] for r in taken[-2:]] == [0, 1] and taken[-1][2] > 1800000000 and all(r[4] > 2500 for r in taken), taken)
+        time.sleep(28)
+        check("and the next one 30 s later", len(more := board.readings()) == len(taken) + 1 and 29 <= more[-1][1] <= 32, more)
     with Board() as board:
         check("after a power-off the camera remote starts again", starts("pocket3"))
         time.sleep(4)
+        now = board.readings()
+        check("the battery readings are still there, and it goes on from them", len(now) > len(more) and now[:len(more)] == more and [r[0] for r in now] == list(range(len(now))) and now[-1][2] < 60 and now[-1][1] == 255, now)
         board.press_boot(150)
         board.picture("2-pocket3-settings")
         board.tap(430, 142)

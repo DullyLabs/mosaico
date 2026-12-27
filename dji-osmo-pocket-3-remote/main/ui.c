@@ -38,7 +38,8 @@ static struct {
     int offered, choosing;
     int percent, value;                 // what a finger drags a slider to
     lv_obj_t *dragged;
-    bool charging, active, framing;
+    bool charging, detailed, active, framing;
+    char detail_words[40];
     int sliders;
     // Connecting again by itself, unless told to disconnect.
     bool stay, leaving;
@@ -197,9 +198,25 @@ static void tap_move(lv_event_t *e) {
 }
 static void tap_mic(lv_event_t *e) { oft_udp_setting(OFT_SET_MUTE, !set.values.mic_muted, 0); }
 
-static void build_live(void) {
+// Both main pages have it in the corner. A tap says how long it lasts.
+static void tap_battery(lv_event_t *e) {
+    ui.detailed = !ui.detailed;
+    if (ui.detailed) platform_battery();
+}
+static void build_battery(void) {
+    button(ui.screen, 0, 0, 300, PICTURE_Y, 0, lv_color_black(), tap_battery, 0);
     ui.battery = text(ui.screen, &text24, DIM, "");
     lv_obj_set_pos(ui.battery, 40, 8);
+}
+static void refresh_battery(void) {
+    char words[32];
+    snprintf(words, sizeof words, ui.percent < 0 ? "" : ui.charging ? "Charging %d%%" : "Remote %d%%", ui.percent);
+    set_text(ui.battery, ui.detailed && *ui.detail_words ? ui.detail_words : words);
+    set_text_color(ui.battery, ui.percent >= 0 && ui.percent <= 15 && !ui.charging ? BAD : DIM);
+}
+
+static void build_live(void) {
+    build_battery();
     ui.camera = text(ui.screen, &text24, DIM, "");
     lv_obj_align(ui.camera, LV_ALIGN_TOP_RIGHT, -40, 8);
     ui.left = centered(&text24, SIZE - PICTURE_X, PICTURE_Y + 4, PICTURE_X);
@@ -278,9 +295,7 @@ static const char *period(unsigned seconds) {
 
 static void refresh_live(void) {
     char words[32];
-    snprintf(words, sizeof words, ui.percent < 0 ? "" : ui.charging ? "Charging %d%%" : "Remote %d%%", ui.percent);
-    set_text(ui.battery, words);
-    set_text_color(ui.battery, ui.percent >= 0 && ui.percent <= 15 && !ui.charging ? BAD : DIM);
+    refresh_battery();
     int64_t now = esp_timer_get_time();
     int camera = udp.battery_valid && now - udp.battery_updated_us < 5000000 ? udp.battery : ble.battery_valid ? ble.battery : -1;
     snprintf(words, sizeof words, camera < 0 ? "" : "Camera %d%%", camera);
@@ -630,8 +645,7 @@ static void tap_retry(lv_event_t *e) {
 }
 
 static void build_connect(void) {
-    ui.battery = text(ui.screen, &text24, DIM, "");
-    lv_obj_set_pos(ui.battery, 40, 8);
+    build_battery();
     ui.title = text(ui.screen, &text30, TEXT, "");
     lv_obj_align(ui.title, LV_ALIGN_TOP_MID, 0, 60);
     ui.detail = text(ui.screen, &text24, DIM, "");
@@ -676,8 +690,7 @@ static void time_connection(void) {
 static void refresh_connect(void) {
     char words[64], counting[40] = "Connecting\u2026";
     bool gave_up = failed() && (ui.stay || ui.tries >= TRIES), choosing = ble.state == OFT_BLE_SCANNING && ble.choice_count;
-    snprintf(words, sizeof words, ui.percent < 0 ? "" : ui.charging ? "Charging %d%%" : "Remote %d%%", ui.percent);
-    set_text(ui.battery, words);
+    refresh_battery();
     if (ui.timing && ui.usual_way && ui.usual) {
         int left = ui.usual - (int)(lv_tick_elaps(ui.timed_at) / 1000);
         if (left > 0) snprintf(counting, sizeof counting, "Connecting\u2026 %d s", left);
@@ -926,3 +939,4 @@ void ui_set_battery(int percent, bool charging) {
     ui.percent = percent;
     ui.charging = charging;
 }
+void ui_set_battery_detail(const char *words) { snprintf(ui.detail_words, sizeof ui.detail_words, "%s", words); }

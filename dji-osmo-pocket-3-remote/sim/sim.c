@@ -1,6 +1,7 @@
 // Runs the Pocket 3 screens on a Mac against a pretend camera, driven by lines on stdin: those of ../../common/sim/screen.h, and
-//   ble STATE CHOICES | wifi STATE | udp STATE | mode video|photo | portrait 0|1 | square | exposure EV | recording 0|1 | tilt CALIBRATED TRACKING | limit MASK | picture | said WORDS | battery PERCENT CHARGING | track X Y W H (thousandths) | untrack | mic GAIN | muted | card SECONDS-LEFT | recorded SECONDS | hold | boot | ai (held) | button (AI pressed) | taken N
+//   ble STATE CHOICES | wifi STATE | udp STATE | mode video|photo | portrait 0|1 | square | exposure EV | recording 0|1 | tilt CALIBRATED TRACKING | limit MASK | picture | said WORDS | battery PERCENT CHARGING | drain MILLIAMPS SECONDS | track X Y W H (thousandths) | untrack | mic GAIN | muted | card SECONDS-LEFT | recorded SECONDS | hold | boot | ai (held) | button (AI pressed) | taken N
 #include "../../common/platform.h"
+#include "../../common/sim/battery.h"
 #include "../../common/sim/screen.h"
 #include "../main/ui.h"
 #include "../main/touch.h"
@@ -21,6 +22,14 @@ static oft_interval_t interval;
 
 int64_t esp_timer_get_time(void) { return (int64_t)ticks() * 1000 + 1; }
 void platform_tick(void) {}
+void platform_battery(void) {
+    battery_reading_t reading = gauge(1);
+    battery_saw(&reading, 65);
+    char words[40];
+    battery_words(words, sizeof words);
+    ui_set_battery(reading.percent, reading.charging);
+    ui_set_battery_detail(words);
+}
 int recall(const char *name, int otherwise) { const char *saved = getenv(name); return saved ? atoi(saved) : otherwise; }
 void remember(const char *name, int value) { printf("remember %s %d\n", name, value); }
 void platform_switch_app(int app) { printf("switch app %d\n", app); }
@@ -113,7 +122,7 @@ int main(void) {
         *rest = 0;
         if (sscanf(line, "%15s %199[^\n]", word, rest) < 1 || *word == '#') continue;
         sscanf(rest, "%d %d", &a, &b);
-        if (screen_command(word, a, b, rest)) continue;
+        if (screen_command(word, a, b, rest) || battery_command(word, a, b)) continue;
         else if (!strcmp(word, "ble")) {
             ble.state = a;
             ble.choice_count = b;

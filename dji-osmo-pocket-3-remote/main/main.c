@@ -18,12 +18,12 @@
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 #include <nvs_flash.h>
+#include <time.h>
 
 enum {
     DIM = 25,                   // percent, at most
     DIM_MS = 60000,
     OFF_MS = 180000,            // without a camera; with one the picture stays
-    BATTERY_MS = 10000,
 };
 
 static TaskHandle_t ui_task, btn_task;
@@ -84,10 +84,18 @@ void remember(const char *name, int value) {
     nvs_close(nvs);
 }
 
+static int brightness;
 static void show_battery(void) {
-    int percent, milliamps, microamp_hours;
-    if (board_battery(&percent, &milliamps, &microamp_hours)) ui_set_battery(percent, milliamps > 0);
+    battery_reading_t reading = {.app = 1, .time = time(NULL), .brightness = brightness};
+    int full;
+    if (!board_battery(&reading, &full)) return;
+    battery_saw(&reading, full);
+    char words[40];
+    battery_words(words, sizeof words);
+    ui_set_battery(reading.percent, reading.charging);
+    ui_set_battery_detail(words);
 }
+void platform_battery(void) { show_battery(); }
 
 void app_main(void) {
     ui_task = xTaskGetCurrentTaskHandle();
@@ -105,7 +113,7 @@ void app_main(void) {
     gpio_intr_disable(PIN_BOOT);
     ui_init();
     board_screen_on();
-    board_brightness(ui_brightness());
+    board_brightness(brightness = ui_brightness());
     ESP_LOGW("pocket3", "first frame after %d ms", (int)ticks());
     lv_indev_t *touch = touch_start();
     show_battery();
@@ -120,8 +128,8 @@ void app_main(void) {
     xTaskCreatePinnedToCore(watch_buttons, "buttons", 3072, NULL, 5, &btn_task, 0);
 
     vTaskPrioritySet(NULL, 3);          // above decoding: a late screen lets go of the gimbal
-    int brightness = ui_brightness();
-    for (uint32_t battery_at = ticks();;) {
+    for (;;) {
+        if (battery_due(ticks(), false)) show_battery();
         if (boot_held) { boot_held = false; ui_show_apps(); }
         if (boot_clicked) { boot_clicked = false; ui_show_settings(); }
         if (ai_held) { ai_held = false; ui_held_ai(); }
@@ -134,12 +142,8 @@ void app_main(void) {
         int wanted = idle < DIM_MS ? ui_brightness() : LV_MIN(DIM, ui_brightness());
         if (wanted != brightness) board_brightness(brightness = wanted);
         if (idle >= OFF_MS && !ui_is_connected()) { board_screen_off(); oft_motion_stop(); board_deep_sleep(); }
-        uint32_t now = ticks();
-        if (now - battery_at > BATTERY_MS) { battery_at = now; show_battery(); }
         uint32_t wait = next;
         if (touch_is_active() && wait > 20) wait = 20;
-        uint32_t bat_rem = now - battery_at < BATTERY_MS ? BATTERY_MS - (now - battery_at) : 10;
-        if (bat_rem < wait) wait = bat_rem;
         ulTaskNotifyTake(pdTRUE, LV_MAX(1, pdMS_TO_TICKS(wait)));
     }
 }

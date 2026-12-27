@@ -1,4 +1,5 @@
 #include "home.h"
+#include "../../common/battery.h"
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -30,6 +31,7 @@ enum {
     MAX_AGE_MS = 20000,     // a device must not change long after the user asked
     ECHO_MS = 1200,         // lights report a change a moment after taking it
     POLL_MS = 10000,
+    BATCH = 24,             // battery readings in one go
 };
 // Each light has its own thread and connection: Home Assistant answers only when the light has done it, which takes a
 // Bluetooth one up to two minutes when it must reconnect. The rest is the aircon, its timer and reading.
@@ -65,6 +67,7 @@ static struct {
     unsigned changes;       // by the user, so that a slower read never undoes one
     bool awake, network;
     int64_t read_at;        // when to read next
+    bool batch_next, batch_failed;
 } s = {.lock = PTHREAD_MUTEX_INITIALIZER, .wake = PTHREAD_COND_INITIALIZER, .timer_seconds = -1, .lane = {[0 ... LANES - 1] = {.http.fd = -1}}};
 
 static int64_t now_ms(void) {
@@ -172,6 +175,7 @@ static void read_home(void) {
     s.lane[REST].retries = 0;
     s.view.link = ONLINE;
     s.read_at = now_ms() + POLL_MS;
+    s.batch_next = !s.batch_failed && !s.view.home.readings_refused && battery_unsent_count() >= BATCH;
     home_t *shown = &s.view.home;
     shown->room10 = home.room10;
     shown->skew = home.skew;
@@ -203,6 +207,28 @@ static int call(int lane, const char *service, const char *body) {
         pthread_cond_broadcast(&s.wake);
     }
     return status;
+}
+
+// Right after reading the home, so on a radio and a connection that are open already. As an event, which keeps each
+// reading's own time: Home Assistant can't be given a past state.
+static void send_readings(void) {
+    enum { SIZE = 1536 };
+    s.batch_next = false;
+    battery_reading_t r[BATCH];
+    int count = battery_unsent(r, BATCH), n;
+    char *body = count ? malloc(SIZE) : NULL, ignored[8];
+    if (!body) return;
+    n = snprintf(body, SIZE, "{\"clock\":%lld,\"readings\":[", (long long)time(NULL));
+    for (int i = 0; i < count; i++)
+        n += snprintf(body + n, SIZE - n, "%s[%u,%lu,%d,%d,%d,%d,%d,%d,%d,%d]", i ? "," : "", (unsigned)r[i].number, (unsigned long)r[i].time, r[i].app,
+                      r[i].milliamps, r[i].millivolts, r[i].left, r[i].percent, r[i].charging, r[i].brightness, r[i].awake);
+    snprintf(body + n, SIZE - n, "]}");
+    int status = post(REST, ANSWER_MS, "/api/events/mosaico_battery", body, ignored, sizeof ignored);
+    if (status == 200) battery_accepted(r[count - 1].number);
+    else s.batch_failed = true;             // until the screen is next turned on
+    // Home Assistant counts each of these as a failed login, so not again until the next power-on.
+    if (status == 401 || status == 403) s.view.home.readings_refused = true;
+    free(body);
 }
 
 // Worth another go: Home Assistant may answer next time.
@@ -338,6 +364,7 @@ static int step(int lane) {
         if (s.light[lane].pending && DUE(s.light[lane].sent + LIGHT_GAP_MS)) send_light(lane); else did = false;
     } else if (s.timer_seconds >= 0 && DUE(0)) send_timer();
     else if (ac_pending() && DUE(s.ac_urgent ? 0 : s.ac_asked + SETTLE_MS)) send_ac();
+    else if (s.awake && s.batch_next) send_readings();
     else if (s.awake && s.read_at <= now) read_home();
     else did = false;
     if (did) { if (s.changed) s.changed(); return 0; }
@@ -379,7 +406,7 @@ void home_start_threads(void) {
 // Every change from outside goes through here: `body` runs locked, then the threads wake.
 #define LOCKED(...) do { pthread_mutex_lock(&s.lock); __VA_ARGS__; pthread_cond_broadcast(&s.wake); pthread_mutex_unlock(&s.lock); } while (0)
 
-void home_set_awake(bool awake) { LOCKED(s.awake = awake; if (awake) s.read_at = 0); }
+void home_set_awake(bool awake) { LOCKED(s.awake = awake; s.batch_next = s.batch_failed = false; if (awake) s.read_at = 0); }
 
 void home_set_network(bool up) {
     LOCKED(s.network = up; if (up) { for (int i = 0; i < LANES; i++) s.lane[i].retries = s.lane[i].retry_at = 0; s.read_at = 0; } else s.view.link = OFFLINE);
