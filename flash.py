@@ -18,6 +18,7 @@ SAVED = (0x9000, 0x6000)
 HERE = Path(__file__).parent
 APPS = {"home": (HERE / "home-assistant-remote", "home_rc.bin", 0x10000, 0x1F0000), "pocket3": (HERE / "dji-osmo-pocket-3-remote", "pocket3_rc.bin", 0x200000, 0x300000)}
 if (HERE / "lantern/main").exists(): APPS["lantern"] = (HERE / "lantern", "lantern.bin", 0x600000, 0x200000)
+LISTED = (HERE / "lantern/name.h").read_text().split('"')[1].encode() if "lantern" in APPS else b""      # the last name every app's list must have
 
 
 def images(apps, base, build="build"):
@@ -29,6 +30,7 @@ def images(apps, base, build="build"):
     for at, path, room in files:
         if not path.exists(): sys.exit(f"Not built: {path}")
         if len(data := path.read_bytes()) > room: sys.exit(f"Too big: {path}")
+        if path.parent.name == build and LISTED not in data: sys.exit(f"Built without {LISTED.decode()} in its list of apps: {path}. Touch common/apps.c and build it again.")
         found.append((at, data))
     if base:
         slot = struct.pack("<I", list(APPS).index(apps[0]) + 1)
