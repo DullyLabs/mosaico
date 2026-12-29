@@ -123,6 +123,9 @@ static void touch_init(void) {
     io_config.scl_speed_hz = 400000;
     io_config.transaction_timeout_ms = 100;
     ESP_ERROR_CHECK(esp_lcd_new_panel_io_i2c(bus, &io_config, &io));
+    // It may still be in the sleep `board_deep_sleep` put it in, and the driver doesn't expect that.
+    for (int i = 0; i < 3 && esp_lcd_panel_io_tx_param(io, 0xD1, (uint8_t[]){0x09}, 1); i++) vTaskDelay(pdMS_TO_TICKS(10));
+    vTaskDelay(pdMS_TO_TICKS(10));
     esp_lcd_touch_config_t config = {.x_max = SIZE - 1, .y_max = SIZE - 1, .rst_gpio_num = GPIO_NUM_NC, .int_gpio_num = PIN_TOUCH, .interrupt_callback = on_touch};
     if (esp_lcd_touch_new_i2c_cst9220(io, &config, &touch)) touch = NULL;
 }
@@ -181,6 +184,8 @@ bool board_touch_read(int *fingers, int *x, int *y) {
 i2c_master_bus_handle_t board_i2c(void) { return bus; }
 
 void board_deep_sleep(void) {
+    // Its power stays on, unlike the screen's.
+    if (touch) esp_lcd_touch_enter_sleep(touch);
     // Floating, as a driven pin would leak into the unpowered panel.
     static const uint8_t lcd[] = {PIN_LCD_CS, PIN_LCD_RST, PIN_LCD_CLK, PIN_LCD_D0, PIN_LCD_D1, PIN_LCD_D2, PIN_LCD_D3};
     for (int i = 0; i < sizeof lcd; i++) {
@@ -191,7 +196,7 @@ void board_deep_sleep(void) {
     gpio_hold_en(PIN_RAIL);
     rtc_gpio_pullup_en(PIN_BUTTON);
     rtc_gpio_pulldown_dis(PIN_BUTTON);
-    // Touch has no power now: the button on the back wakes it.
+    // Touch is asleep too: the button on the back wakes it.
     esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_ALL);
     esp_sleep_enable_ext1_wakeup_io(BIT64(PIN_BUTTON), ESP_EXT1_WAKEUP_ANY_LOW);
     esp_deep_sleep_start();
