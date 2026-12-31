@@ -1,8 +1,9 @@
-# The Home Assistant remote and the Pocket 3 remote, side by side. nvs holds the Wi-Fi password and the token: never move it.
+# All apps, side by side. nvs holds the Wi-Fi password and the token: never move it.
 nvs,      data, nvs,   0x9000,   0x6000
 phy_init, data, phy,   0xf000,   0x1000
 home,     app,  ota_0, 0x10000,  0x1f0000
 pocket3,  app,  ota_1, 0x200000, 0x300000
 otadata,  data, ota,   0x500000, 0x2000
 battery,  data, 0x40,  0x510000, 0x10000
-lantern,  app,  ota_2, 0x600000, 0x200000
+lantern,  app,  ota_3, 0x600000, 0x200000
+trackpad, app,  ota_2, 0x800000, 0x200000

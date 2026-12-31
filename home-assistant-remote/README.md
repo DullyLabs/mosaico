@@ -64,7 +64,7 @@ Open Settings with BOOT. Changes go back to normal at 21:00 and 07:00, and when 
 
 ## Battery readings in Home Assistant
 
-The [battery readings](../README.md#battery) of both apps go to Home Assistant as `mosaico_battery` events, 24 at a time, right after the app has read the home anyway. They stay on the Mosaico until Home Assistant accepts them. That needs an administrator's token. With any other, Home Assistant reports one failed login each time the Mosaico is turned on, and the readings stay where they are.
+The [battery readings](../README.md#battery) of every app go to Home Assistant as `mosaico_battery` events, 24 at a time, right after the app has read the home anyway. They stay on the Mosaico until Home Assistant accepts them. That needs an administrator's token. With any other, Home Assistant reports one failed login each time the Mosaico is turned on, and the readings stay where they are.
 
 ```json
 {"clock": 1800000700, "readings": [[0, 1800000001, 0, -100, 3800, 52, 81, 0, 60, 255], …]}
@@ -74,7 +74,7 @@ The [battery readings](../README.md#battery) of both apps go to Home Assistant a
 |---|---|
 | 1 | Its number. A reading can arrive twice, so keep one of each |
 | 2 | Unix time, or seconds since power-on if that is below 1,000,000,000. `clock` is the Mosaico's own clock when it sent them |
-| 3 | App: 0 this one, 1 the Pocket 3 remote |
+| 3 | App: 0 this one, 1 the Pocket 3 remote, 3 the Mac trackpad |
 | 4, 5 | mA (below 0 while it drains), mV |
 | 6, 7 | mAh left, percent |
 | 8, 9 | 1 while charging, screen brightness in percent |

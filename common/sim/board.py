@@ -95,7 +95,7 @@ class Board:
         """Saved battery readings: number, seconds awake, time, mA, mV, mAh, percent, app."""
         self.ask(f"read-region {BATTERY:#x} 0x1000 {work / 'read.bin'}")
         found = [struct.unpack("<IIhHBBBB", row) for row in struct.iter_unpack("16s", (work / "read.bin").read_bytes()) for row in row if row != b"\xff" * 16]
-        return [(n & 0xFFFFFF, n >> 24, at, current, volts & 0x3FFF, left, percent & 0x7F, 2 if volts & 0x4000 else screen >> 7) for n, at, current, volts, left, percent, screen, _ in found]
+        return [(n & 0xFFFFFF, n >> 24, at, current, volts & 0x3FFF, left, percent & 0x7F, (volts >> 14 & 1) * 2 + (screen >> 7)) for n, at, current, volts, left, percent, screen, _ in found]
 
     def nvs(self):
         self.ask(f"read-region {NVS:#x} {NVS_SIZE:#x} {work / 'read.bin'}")
@@ -122,7 +122,7 @@ def check(name, result, got=""):
 def secrets_kept(board): return all(word in board.nvs() for word in (b"not-a-token", b"myssid", b"mypassword"))
 
 
-HOME, POCKET3 = (240, 155), (240, 270)      # in the list of apps
+HOME, POCKET3, TRACKPAD = (240, 155), (240, 270), (240, 350)      # in the list of apps
 
 def main():
     build_flash(app=1, alone=True)

@@ -4,21 +4,22 @@
 # ///
 """Puts the built apps on an ESP-Mosaico plugged in by USB-C and started with BOOT held down.
 
-./flash.py                both, and the home remote starts first
-./flash.py pocket3        only that one, or home; the last used one starts
-./flash.py first          both on a new Mosaico, with $HOME_ASSISTANT_TOKEN; forgets the Wi-Fi network and settings
-./flash.py first pocket3  the same with only that one, or home (only home needs the token)
+./flash.py                all, and the home remote starts first
+./flash.py pocket3        only that one, or home or trackpad; the last used one starts
+./flash.py first          all on a new Mosaico, with $HOME_ASSISTANT_TOKEN; forgets the Wi-Fi network and settings
+./flash.py first pocket3  the same with only that one, or home or trackpad (only home needs the token)
 ./flash.py check          only looks whether it is ready
 """
-import binascii, glob, os, signal, struct, subprocess, sys, tempfile, time
+import binascii, glob, hashlib, os, signal, struct, subprocess, sys, tempfile, time
 from pathlib import Path
 
 INSTALL_MODE = "Turn the Mosaico off and plug it in. Hold BOOT, press POWER once, let go of BOOT: the screen stays black."
 SAVED = (0x9000, 0x6000)
 HERE = Path(__file__).parent
-APPS = {"home": (HERE / "home-assistant-remote", "home_rc.bin", 0x10000, 0x1F0000), "pocket3": (HERE / "dji-osmo-pocket-3-remote", "pocket3_rc.bin", 0x200000, 0x300000)}
+APPS = {"home": (HERE / "home-assistant-remote", "home_rc.bin", 0x10000, 0x1F0000), "pocket3": (HERE / "dji-osmo-pocket-3-remote", "pocket3_rc.bin", 0x200000, 0x300000),
+        "trackpad": (HERE / "mac-trackpad", "trackpad.bin", 0x800000, 0x200000)}
 if (HERE / "lantern/main").exists(): APPS["lantern"] = (HERE / "lantern", "lantern.bin", 0x600000, 0x200000)
-LISTED = (HERE / "lantern/name.h").read_text().split('"')[1].encode() if "lantern" in APPS else b""      # the last name every app's list must have
+LISTED = [b"Trackpad"] + ([(HERE / "lantern/name.h").read_text().split('"')[1].encode()] if "lantern" in APPS else [])      # the names added last, which every app's list must have
 
 
 def images(apps, base, build="build"):
@@ -30,7 +31,8 @@ def images(apps, base, build="build"):
     for at, path, room in files:
         if not path.exists(): sys.exit(f"Not built: {path}")
         if len(data := path.read_bytes()) > room: sys.exit(f"Too big: {path}")
-        if path.parent.name == build and LISTED not in data: sys.exit(f"Built without {LISTED.decode()} in its list of apps: {path}. Touch common/apps.c and build it again.")
+        for name in LISTED if path.parent.name == build else []:
+            if name + b"\0" not in data: sys.exit(f"Built without {name.decode()} in its list of apps: {path}. Touch common/apps.c and build it again.")
         found.append((at, data))
     if base:
         slot = struct.pack("<I", list(APPS).index(apps[0]) + 1)
@@ -67,10 +69,11 @@ def token(folder):
     return Path(folder, "nvs.bin").read_bytes()
 
 
-def write(esp, files, keep):
+def write(esp, files, keep, table=None):
     from esptool import cmds
     esp = cmds.run_stub(esp)
     cmds.attach_flash(esp)
+    if table and esp.flash_md5sum(0x8000, len(table)) != hashlib.md5(table).hexdigest(): sys.exit("The Mosaico has an older flash layout. Run ./flash.py without a name once. Nothing written.")
     before = esp.flash_md5sum(*SAVED)
     cmds.write_flash(esp, files, no_progress=True)
     cmds.verify_flash(esp, files)
@@ -88,10 +91,11 @@ def main(*words):
     if words == ("check",): return
     apps = only or list(APPS)
     files = images(apps, first or not only)
+    table = (APPS[apps[0]][0] / "build/partition_table/partition-table.bin").read_bytes() if only and not first else None
     if first:
         with tempfile.TemporaryDirectory() as folder: files.append((SAVED[0], token(folder) if "home" in apps else b"\xff" * SAVED[1]))
     for attempt in range(3):
-        try: write(esp, files, not first); break
+        try: write(esp, files, not first, table); break
         except Exception as e:
             print(f"The USB cut out: {str(e).splitlines()[0]}", flush=True)
             if attempt == 2: sys.exit("Not installed. Try another cable or port.")

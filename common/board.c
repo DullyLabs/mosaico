@@ -171,14 +171,20 @@ void board_screen_on(void) {
     esp_lcd_panel_disp_on_off(panel, true);
 }
 
-bool board_touch_read(int *fingers, int *x, int *y) {
+bool board_touch_fingers(finger_t fingers[2], int *count) {
     esp_lcd_touch_point_data_t points[2];
-    uint8_t count = 0;
+    uint8_t found = 0;
     esp_err_t error = touch ? esp_lcd_touch_read_data(touch) : ESP_FAIL;
-    if (touch) esp_lcd_touch_get_data(touch, points, &count, 2);
-    if (count) { *x = points[0].x; *y = points[0].y; }
-    *fingers = count;
+    if (touch) esp_lcd_touch_get_data(touch, points, &found, 2);
+    for (int i = 0; i < found; i++) fingers[i] = (finger_t){points[i].track_id, points[i].x, points[i].y};
+    *count = found;
     return !error;
+}
+bool board_touch_read(int *fingers, int *x, int *y) {
+    finger_t found[2];
+    bool news = board_touch_fingers(found, fingers);
+    if (*fingers) { *x = found[0].x; *y = found[0].y; }
+    return news;
 }
 
 i2c_master_bus_handle_t board_i2c(void) { return bus; }

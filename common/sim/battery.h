@@ -22,7 +22,7 @@ bool battery_erase(int at) { memset(flash_at(at), 0xFF, 4096); return true; }
 static double charge = 53;
 static int current = -100, used_s;
 static battery_reading_t gauge(int app) {
-    return (battery_reading_t){.time = 1800000000 + used_s, .app = app == 1, .third = app == 2, .milliamps = current, .millivolts = 3800, .left = charge, .percent = charge / 65 * 100, .charging = current > 0, .brightness = 60};
+    return (battery_reading_t){.time = 1800000000 + used_s, .app = app & 1, .third = app >> 1, .milliamps = current, .millivolts = 3800, .left = charge, .percent = charge / 65 * 100, .charging = current > 0, .brightness = 60};
 }
 // Whether the line was: drain MILLIAMPS SECONDS, the current being below 0 while it drains.
 static bool battery_command(const char *word, int milliamps, int seconds) {
