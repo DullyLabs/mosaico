@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Pocket 3 remote</title>
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400..600&display=swap" rel="stylesheet">
+<script type="importmap">{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.180.0/build/three.module.min.js", "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.180.0/examples/jsm/" } }</script>
+<style>
+:root { --ink: #161617; --soft: #5f5c58; --line: #16161733; --hot: #f2490f; background: #dedad5; }
+:root[data-theme=dark] { --ink: #f4f2ef; --soft: #a5a29e; --line: #ffffff3a; background: #151517; }
+* { box-sizing: border-box; margin: 0; }
+html, body { height: 100%; overflow: hidden; overscroll-behavior: none; }
+body { font: 400 clamp(17px, 1.35vw, 26px)/1.4 "Instrument Sans", system-ui, sans-serif; color: var(--ink); }
+canvas { position: fixed; inset: 0; width: 100%; height: 100%; opacity: 0; transition: opacity .6s; touch-action: none; }
+.ready canvas { opacity: 1; }
+#caption { position: fixed; left: max(5vw, 24px); bottom: 15vh; width: min(27vw, 560px); pointer-events: none; }
+h1 { font-weight: 500; font-size: clamp(34px, 3.9vw, 84px); line-height: 1.02; letter-spacing: -.035em; text-wrap: balance; }
+#words { margin-top: .8em; color: var(--soft); text-wrap: pretty; }
+footer { position: fixed; left: max(5vw, 24px); right: max(5vw, 24px); bottom: max(3.6vh, env(safe-area-inset-bottom)); display: flex; align-items: center; justify-content: space-between; gap: 24px; font-size: 15px; }
+nav { display: flex; }
+nav button { width: 30px; height: 32px; padding: 0 3px; }
+nav button::before { content: ""; display: block; height: 3px; border-radius: 2px; background: var(--line); transition: background .3s; }
+nav button:hover::before { background: var(--soft); }
+nav button[aria-current=true]::before { background: var(--hot); }
+button { border: 0; background: none; font: inherit; color: var(--soft); cursor: pointer; border-radius: 6px; }
+button:focus-visible { outline: 2px solid var(--hot); outline-offset: 2px; }
+#keys { display: flex; gap: 20px; }
+#keys button { padding: 6px 0; white-space: nowrap; }
+#keys button:hover, #keys button[aria-pressed=true] { color: var(--ink); }
+#keys kbd { font: inherit; font-weight: 600; color: var(--ink); margin-right: 5px; }
+#caption, footer { transition: opacity .5s; }
+.film #caption { color: #fff; --soft: #fffc; text-shadow: 0 1px 30px #0009; }
+.clean #caption, .clean footer, .leaving #caption, .leaving footer, .film footer { opacity: 0; pointer-events: none; }
+@media (max-aspect-ratio: 1/1) {
+  #caption { right: 24px; width: auto; bottom: 13vh; }
+  nav button { width: clamp(16px, 5.4vw, 30px); }
+  #keys button:not(:first-child) { display: none; }
+}
+</style>
+</head>
+<body>
+<canvas></canvas>
+<div id="caption"><h1></h1><p id="words"></p></div>
+<footer>
+  <nav aria-label="Chapters"></nav>
+  <div id="keys">
+    <button id="all" data-key="a" aria-pressed="false"><kbd>A</kbd>Play all</button>
+    <button data-key="r"><kbd>R</kbd>Replay</button>
+    <button data-key="b"><kbd>B</kbd>Background</button>
+    <button data-key="h"><kbd>H</kbd>Hide text</button>
+    <button data-key="f"><kbd>F</kbd>Full screen</button>
+  </div>
+</footer>
+<script type="module" src="tour.js"></script>
+</body>
+</html>

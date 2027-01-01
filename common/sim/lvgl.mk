@@ -5,6 +5,6 @@ COMMON = ../../common/apps.c ../../common/battery.c ../../common/parts.c $(wildc
 HEADERS = $(wildcard ../../common/*.h ../../common/*/*.h)
 
 build/liblvgl.a: ../../common/lv_conf.h | $(LVGL)
-	rm -rf build/o && mkdir -p build/o && cd build/o && find ../../$(LVGL)/src -name '*.c' | xargs -P 8 -n 24 $(CC) -std=gnu17 -O2 -w -I../../../../common -I../../$(LVGL) -DLV_CONF_INCLUDE_SIMPLE $(LVGL_FLAGS) -c && ar rcs ../liblvgl.a *.o
+	rm -rf build/o && mkdir -p build/o && cd build/o && find ../../$(LVGL)/src -name '*.c' | xargs -P 8 -n 24 $(CC) -std=gnu17 -O2 -w -I../../../../common -I../../$(LVGL) -DLV_CONF_INCLUDE_SIMPLE $(LVGL_FLAGS) -c && $(AR) rcs ../liblvgl.a *.o
 $(LVGL):
 	mkdir -p $(dir $@) && git clone -q --depth 1 -b v9.5.0 https://github.com/lvgl/lvgl.git $@

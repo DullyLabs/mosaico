@@ -12,6 +12,8 @@ Turns an ESP-Mosaico into a wireless remote for a DJI Osmo Pocket 3. You see the
 
 For switching apps, shared buttons, building, flashing and license, see the [main README](../README.md).
 
+To see every feature on a 3D model, open [the tour](tour/README.md).
+
 ## Connect to your Pocket 3
 
 1. Build and flash the apps onto the Mosaico by following [Get it running](../README.md#get-it-running), then hold BOOT and tap Pocket 3.
